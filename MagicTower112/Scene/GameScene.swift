@@ -53,6 +53,8 @@ final class GameScene: SKScene {
     private let toolLayer = SKNode()
     private var toolForecast: SKNode?
     private var toolJump: SKNode?
+    private var toolRestart: SKNode?
+    private var restartArmedUntil: TimeInterval = 0
 
     // MARK: - 对话面板
 
@@ -560,10 +562,10 @@ final class GameScene: SKScene {
         toolLayer.zPosition = 25
         addChild(toolLayer)
 
-        func makeButton(_ name: String, _ title: String, x: CGFloat) -> SKNode {
+        func makeButton(_ name: String, _ title: String, x: CGFloat, y: CGFloat = 38) -> SKNode {
             let node = SKNode()
             node.name = name
-            node.position = CGPoint(x: x, y: 38)
+            node.position = CGPoint(x: x, y: y)
             node.zPosition = 25
 
             let background = SKShapeNode(rectOf: CGSize(width: 128, height: 50), cornerRadius: 10)
@@ -585,13 +587,64 @@ final class GameScene: SKScene {
             return node
         }
 
-        toolForecast = makeButton("btn_forecast", "怪物手册", x: 952)
-        toolJump = makeButton("btn_jump", "楼层跳跃", x: 1096)
+        toolForecast = makeButton("btn_forecast", "怪物手册 F", x: 952)
+        toolJump = makeButton("btn_jump", "楼层跳跃 J", x: 1096)
+        toolRestart = makeButton("btn_restart", "重新开始", x: 150, y: 26)
     }
 
     private func refreshToolButtons() {
         toolForecast?.isHidden = !state.items.hasForecast
         toolJump?.isHidden = !state.items.hasJump
+        toolRestart?.isHidden = false
+    }
+
+    /// 重新开始要问一句，免得手滑把进度清了：先按一次「上膛」，4 秒内再确认才真的重来
+    private func confirmRestart() {
+        guard state.battle == nil else { return }
+        let now = CACurrentMediaTime()
+        if now < restartArmedUntil {
+            restartArmedUntil = 0
+            startOver()
+            return
+        }
+        restartArmedUntil = now + 4
+        showToast("再按一次 R（或再点一次按钮）确认重新开始")
+    }
+
+    private func startOver() {
+        state.restart()
+        refreshAll()
+        state.persist(force: true)
+    }
+
+    private func toggleForecast() {
+        guard state.battle == nil, !state.isDialogueActive else { return }
+        if case .forecast = state.modal {
+            state.closeModal()
+            refreshAll()
+            return
+        }
+        guard state.isModalNone, state.items.hasForecast else {
+            showToast("还没拿到圣光徽，怪物手册打不开")
+            return
+        }
+        state.openForecast()
+        refreshAll()
+    }
+
+    private func toggleJump() {
+        guard state.battle == nil, !state.isDialogueActive else { return }
+        if case .jump = state.modal {
+            state.closeModal()
+            refreshAll()
+            return
+        }
+        guard state.isModalNone, state.items.hasJump else {
+            showToast("还没拿到楼层传送器")
+            return
+        }
+        state.openJump()
+        refreshAll()
     }
 
     // MARK: - 触摸
@@ -627,7 +680,22 @@ final class GameScene: SKScene {
             }
         }
 
+        // 快捷键：F 怪物手册、J 楼层跳跃、R 重新开始、Esc 关面板
+        switch event.charactersIgnoringModifiers?.lowercased() {
+        case "f": toggleForecast(); return true
+        case "j": toggleJump();    return true
+        case "r": confirmRestart(); return true
+        default: break
+        }
+
         switch event.keyCode {
+        case 53:
+            if case .ending = state.modal { return true }
+            if !state.isModalNone {
+                state.closeModal()
+                refreshAll()
+            }
+            return true
         case 126: move(.up);        return true
         case 125: move(.down);      return true
         case 123: move(.left);      return true
@@ -722,6 +790,8 @@ final class GameScene: SKScene {
         } else if name == "btn_jump" {
             state.openJump()
             refreshAll()
+        } else if name == "btn_restart" {
+            confirmRestart()
         }
     }
 }

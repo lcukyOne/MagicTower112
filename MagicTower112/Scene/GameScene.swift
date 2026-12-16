@@ -73,6 +73,8 @@ final class GameScene: SKScene {
     private var toolForecast: SKNode?
     private var toolJump: SKNode?
     private var toolShop: SKNode?
+    #if os(macOS)
+    #endif
     private var toolRestart: SKNode?
     private var toolSpeed: SKNode?
     private var toolSpeedLabel: SKLabelNode?
@@ -136,6 +138,9 @@ final class GameScene: SKScene {
         mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown]) { [weak self] event in
             guard let self, let view = self.view, event.window === view.window else { return event }
             let inView = view.convert(event.locationInWindow, from: nil)
+            // 只接管落在游戏画面里的点击。标题栏上的点击必须原样返回给系统，
+            // 否则窗口 sendEvent 收不到，红黄绿三键就点不动。
+            guard view.bounds.contains(inView) else { return event }
             self.handleTap(at: self.convertPoint(fromView: inView))
             return nil
         }

@@ -29,9 +29,19 @@ struct GameRootView: View {
         #endif
     }
 
-    private var sceneView: some View {
+    /// iOS 上铺满整屏（含刘海区）；macOS 上必须留出标题栏 ——
+    /// 一旦 ignoresSafeArea，SpriteView 会盖到标题栏上，红黄绿三个窗口按钮就点不动了
+    private var content: some View {
+        #if os(iOS)
         SpriteView(scene: holder.scene, preferredFramesPerSecond: 60)
             .ignoresSafeArea()
+        #else
+        SpriteView(scene: holder.scene, preferredFramesPerSecond: 60)
+        #endif
+    }
+
+    private var sceneView: some View {
+        content
             .preferredColorScheme(.dark)
             .onChange(of: scenePhase) { phase in
                 // 切后台、被打断时落盘，BGM 也先停

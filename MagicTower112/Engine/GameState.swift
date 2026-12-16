@@ -198,6 +198,9 @@ final class GameState: ObservableObject {
         floor = target
         maxFloor = max(maxFloor, floor)
         land(at: MapData.initPos, layer: floor, fallbackFrom: MapData.finPos)
+        if floor == 18 && !flag("thiefPath18") {
+            message("公主的房间被隐藏地面封住 —— 第 4 层的小偷也许能帮你（需要星光神榔）。")
+        }
     }
 
     func goDownstairs() {

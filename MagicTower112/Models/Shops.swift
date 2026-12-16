@@ -63,6 +63,13 @@ struct Shop {
         guard item.affordable(player) else {
             return "资源不够，买不了「\(item.title)」"
         }
+        // 防卡死：卖钥匙时每色至少留 1 把，免得把后面的门卖没了
+        if case .key(let kind, let n) = item.cost {
+            let owned = kind == .yellow ? player.yKey : (kind == .blue ? player.bKey : player.rKey)
+            if owned - n < 1 {
+                return "这是最后一把\(kind == .yellow ? "黄" : (kind == .blue ? "蓝" : "红"))钥匙了，先留着 —— 万一前面还有门要用"
+            }
+        }
 
         switch item.cost {
         case .free:

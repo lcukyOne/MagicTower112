@@ -16,3 +16,9 @@ swiftc -O -sdk "$(xcrun --sdk macosx --show-sdk-path)" Data/MapData.swift ../too
 swiftc -O -DDEBUG -sdk "$(xcrun --sdk macosx --show-sdk-path)" \
   Models/*.swift Engine/*.swift Data/*.swift Support/Sfx.swift ../tools/mtbot/main.swift -o /tmp/mtbot
 ```
+
+## 数值体检脚本
+
+- `audit.py`：解析 `Data/MapData.swift` + `Data/MonsterTable.swift`，算出逐层累计金币/经验/可得点数/需求/余量，并给出极限点数。
+- `count.py`：全图 tile 统计（钥匙 / 门 / 道具 / 怪物数量），用来核对钥匙收支。
+- 结论写在 `docs/数值体检.md`。

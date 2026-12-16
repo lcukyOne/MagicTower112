@@ -27,19 +27,19 @@ extension GameState {
             break
 
         case 2:                         // 黄门
-            guard player.yKey > 0 else { break }
+            guard player.yKey > 0 else { message("没有黄钥匙，这扇门打不开。"); break }
             modifyPlayer { $0.yKey -= 1 }
             stepIn()
             sound("sfx_door")
 
         case 3:                         // 蓝门
-            guard player.bKey > 0 else { break }
+            guard player.bKey > 0 else { message("没有蓝钥匙，这扇门打不开。"); break }
             modifyPlayer { $0.bKey -= 1 }
             stepIn()
             sound("sfx_door")
 
         case 4:                         // 红门
-            guard player.rKey > 0 else { break }
+            guard player.rKey > 0 else { message("没有红钥匙，这扇门打不开。"); break }
             modifyPlayer { $0.rKey -= 1 }
             stepIn()
             sound("sfx_door")

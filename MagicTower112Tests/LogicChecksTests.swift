@@ -69,10 +69,15 @@ check(seller.player.money == 0, "没蓝钥匙卖不出去")
 
 let st = GameState()
 st.handleTile(6, col: 5, row: 8)          // 捡一把黄钥匙
+st.handleTile(6, col: 6, row: 8)          // 再捡一把
 st.debugSetup(floor: 12, col: 0, row: 1)
 let keys = st.player.yKey
 st.buy(0, in: Shops.merchant12)
 check(st.player.yKey == keys - 1 && st.player.money == 7, "卖黄钥匙得 7 金币")
+
+// 防卡死：每色钥匙至少留 1 把，不能卖到 0
+st.buy(0, in: Shops.merchant12)
+check(st.player.yKey == 1, "最后一把钥匙卖不掉（剩 \(st.player.yKey)）")
 
 // MARK: - 4. 15 层老人 / 商人交易
 
@@ -268,6 +273,23 @@ after.debugSetup(floor: 18, col: 5, row: 4)
 after.handleTile(28, col: 5, row: 4)
 check(after.dialogueSpeakerName.contains("公"), "公主对话的说话人是公主")
 check(after.dialogueLines == EndingTable.princessAfterClear, "通关后公主换成另一段台词")
+
+// MARK: - 11. 防卡死
+
+// 没有钥匙时点门要有反馈，不能静默无反应
+let noKey = GameState()
+noKey.debugSetup(floor: 2, col: 5, row: 6)
+check(noKey.player.bKey == 0 && noKey.tile(col: 5, row: 7) == 3, "第 2 层 (5,7) 是蓝门，身上没蓝钥匙")
+noKey.handleTile(3, col: 5, row: 7)
+check(noKey.consumeToast()?.contains("蓝钥匙") == true, "没蓝钥匙时提示「没有蓝钥匙」")
+
+// 进 18 层但小偷还没打通隐藏地面 → 提示去找小偷
+let princessGate = GameState()
+princessGate.debugSetup(floor: 17, col: 10, row: 10)
+princessGate.goUpstairs()
+check(princessGate.floor == 18, "从 17 层走上 18 层")
+check(princessGate.consumeToast()?.contains("小偷") == true, "进 18 层时提示公主房要小偷打通")
+
 
         XCTAssertTrue(failures.isEmpty,
                       "\(failures.count)/\(passed + failures.count) 项失败：\n"

@@ -32,6 +32,8 @@ final class GameScene: SKScene {
     private var toastLabel = SKLabelNode()
 
     private var frameIndex = 1
+    private var lastTileIDs: [Int] = []
+    private var lastTilesFrame = 0
     private var frameAccumulator: TimeInterval = 0
     private var lastUpdate: TimeInterval = 0
     private var toastGeneration = 0
@@ -307,11 +309,32 @@ final class GameScene: SKScene {
         if let toast = state.consumeToast() { showToast(toast) }
     }
 
+    /// 只在格子的 tile 真的变了才换贴图。
+    /// 原来每走一步都给 121 个节点重设一次 texture，Debug 下会肉眼可见地拖。
+    /// 换层、以及每 0.5s 的 map0/map1 帧切换仍走整层刷新。
     private func refreshTiles() {
+        let n = MapData.rows * MapData.columns
+        if lastTileIDs.count != n || lastTilesFrame != frameIndex {
+            var ids = [Int](repeating: -1, count: n)
+            for row in 0..<MapData.rows {
+                for col in 0..<MapData.columns {
+                    let id = state.tile(col: col, row: row)
+                    ids[row * MapData.columns + col] = id
+                    tileNodes[row][col].texture = TextureStore.tile(id, frame: frameIndex)
+                }
+            }
+            lastTileIDs = ids
+            lastTilesFrame = frameIndex
+            return
+        }
         for row in 0..<MapData.rows {
             for col in 0..<MapData.columns {
+                let i = row * MapData.columns + col
                 let id = state.tile(col: col, row: row)
-                tileNodes[row][col].texture = TextureStore.tile(id, frame: frameIndex)
+                if lastTileIDs[i] != id {
+                    lastTileIDs[i] = id
+                    tileNodes[row][col].texture = TextureStore.tile(id, frame: frameIndex)
+                }
             }
         }
     }
@@ -323,19 +346,28 @@ final class GameScene: SKScene {
 
     private func refreshHUD() {
         let p = state.player
-        labels["level"]?.text = "\(p.level)"
-        labels["hp"]?.text = "\(p.hp)"
-        labels["atk"]?.text = "\(p.atk)"
-        labels["def"]?.text = "\(p.def)"
-        labels["money"]?.text = "\(p.money)"
-        labels["exp"]?.text = "\(p.exp)"
-        labels["yKey"]?.text = "\(p.yKey)"
-        labels["bKey"]?.text = "\(p.bKey)"
-        labels["rKey"]?.text = "\(p.rKey)"
-        labels["floor"]?.text = "\(state.floor)"
+        setLabel("level", "\(p.level)")
+        setLabel("hp", "\(p.hp)")
+        setLabel("atk", "\(p.atk)")
+        setLabel("def", "\(p.def)")
+        setLabel("money", "\(p.money)")
+        setLabel("exp", "\(p.exp)")
+        setLabel("yKey", "\(p.yKey)")
+        setLabel("bKey", "\(p.bKey)")
+        setLabel("rKey", "\(p.rKey)")
+        setLabel("floor", "\(state.floor)")
 
         let total = Int(state.elapsed)
-        timeLabel.text = "游戏时间：\(total / 60) 分 \(total % 60) 秒"
+        setText(timeLabel, "游戏时间：\(total / 60) 分 \(total % 60) 秒")
+    }
+
+    /// 文本没变就别重设，省掉一次 SKLabelNode 重新排版
+    private func setLabel(_ key: String, _ text: String) {
+        if let node = labels[key] { setText(node, text) }
+    }
+
+    private func setText(_ node: SKLabelNode, _ text: String) {
+        if node.text != text { node.text = text }
     }
 
     private func showToast(_ text: String) {

@@ -52,10 +52,14 @@ MagicTower112/
 │   └── Debug/
 │       ├── AutoPlay.swift           仅 DEBUG：按启动参数摆状态做截图
 │       └── DebugHooks.swift         仅 DEBUG：debugSetup / debugShowBattle / debugSetAttack
+├── MagicTower112Tests/
+│   └── LogicChecksTests.swift       72 项逻辑断言（XCTest，宿主是 Mac app）
 ├── tools/
 │   ├── build_assets.py              素材转换 + 地图/怪物数据生成
 │   ├── gen_dialogue.py              从 DialoguesBean.java 抽对话表
-│   └── gen_sfx_fallback.py          合成音兜底（正式用的是 mota-js 的真实音效）
+│   ├── gen_sfx_fallback.py          合成音兜底（正式用的是 mota-js 的真实音效）
+│   ├── mtmap/main.swift              楼层结构核查（楼梯/传送门/灵杖可达性）
+│   └── mtbot/main.swift              自动打塔 bot（观察整局能推到第几层）
 ├── docs/                            模拟器截图
 └── 素材源/                           git clone 的原始 Java 工程（对照用）
     └── audio/mota-js/               搬过来的音效原文件 + LICENSE + 来源.txt
@@ -326,6 +330,8 @@ heroFlash.run(.sequence([.fadeAlpha(to: 0.45, duration: 0.04),
 
 ## 八、构建与运行
 
+仓库已在本地 `git init`，首个提交打进 214 个文件（源码 + 资源 + docs 截图）。`.gitignore` 排除了 `build*/`、`DerivedData/`、`xcuserdata/` 和对照用的 `素材源/`（第三方 Java 源码，本地参考，不入库）。
+
 ```bash
 # 构建
 xcodebuild -project MagicTower112.xcodeproj -scheme MagicTower112 \
@@ -356,16 +362,27 @@ xcrun simctl launch <UDID> com.local.magictower112
 
 > 截图要等首帧，`sleep 3` 之后再 `simctl io screenshot`，否则会拍到纯黑。
 
-逻辑断言不进 app：把 `Models` / `Engine` / `Data` / `Support/Sfx.swift` / `Debug/DebugHooks.swift` 和 `main.swift` 一起用 `swiftc -DDEBUG` 编成命令行程序跑，72 项全绿（仙子 18 句、商店数值、15 层兑换、小偷清格子、存档恢复、打不过拦截 15 项、塔顶结局 30 项）。
+### 跑测试
 
-> `Engine` 里现在 `import` 了音效，所以命令行测试要把 `Support/Sfx.swift` 一起编进去，否则链接不到 `Sfx.shared`。`Sfx` 是懒加载资源的，命令行跑不会有 Bundle 资源，只会打一行「缺少音频资源」的提示，不影响断言。
+72 项逻辑断言在 `MagicTower112Tests/LogicChecksTests.swift`，`@testable import MagicTower112` 直接调真代码，不是副本：
+
+```bash
+xcodebuild test -project MagicTower112.xcodeproj -scheme MagicTower112Mac \
+  -destination 'platform=macOS' -derivedDataPath build_test
+```
+
+一条用例 `testAllLogicChecks` 里串了 72 条 `check(条件, 说明)`，每条都会打印 ✅/❌，最后汇总成一条断言——哪条挂了，日志里一眼能看到（Xcode 里点开这条用例的 output 也是同样内容）。
+
+覆盖：仙子 18 句、商店数值与没钱拒买、12 层卖钥匙、15 层经验/金币兑换、小偷清石块、楼层跳跃、存档往返、打不过拦截 15 项、塔顶结局 30 项（结界 / 单灵杖 / 打不穿 / 清 3×3 / 结局对话 / 结算 / 重开 / 公主台词）。
+
+> 测试 bundle 是 **macOS 单元测试，宿主是 `MagicTower112Mac.app`**（`TEST_HOST` + `BUNDLE_LOADER`），所以要跑在 `MagicTower112Mac` scheme 上；iOS scheme 没挂测试。工程里两个 app target 的 `PRODUCT_MODULE_NAME` 都设成 `MagicTower112`，测试才能用同一个模块名 import。跑测试时会短暂拉起 Mac 窗口，跑完自己退出。
 
 ---
 
 ## 九、想继续往下做的话，从这里入手
 
 - **换成真实的 SPM 结构**：现在是一个同步文件夹打天下，练手的话可以拆成 `Core`（纯逻辑，无 SpriteKit）/ `Scene` / `UI` 三个 local package，把 `Engine` 那层彻底和渲染解耦。
-- **把逻辑层做成可测**：`/tmp/mtcheck` 那套断言其实就是雏形，搬进 `Tests` target 用 XCTest 跑，再把 `GameState` 的存档换成 `Codable` 协议注入。
+- **把逻辑层彻底抽出来**：断言已经进了 XCTest，但测试还是靠 `TEST_HOST` 挂在 Mac app 上；下一步可以把 `Engine`/`Models`/`Data` 拆成不依赖 SpriteKit 的 local package，测试就不必拉起窗口，还能顺便把 `GameState` 的存档换成 `Codable` 协议注入。
 - **战斗动画上真帧**：`TextureStore` 已经支持 `tile(_:frame:)` 双帧，攻击图可以按 `t<id>_a1/_a2` 命名塞进 `Resources`，动画那段换 texture 就行。
 - **手感**：现在是点一格走一格，可以加长按连走、走路缓动（`SKAction.move(to:duration:0.08)`）——注意别让动画跟逻辑位置打架。
 - **Metal / SpriteKit 进阶**：底图那层石墙噪点很适合写个 `SKShader` 做动态光照，或者干脆用 Metal 重画一遍地图渲染层，跟这个工程并行练。

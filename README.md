@@ -38,7 +38,8 @@
 
 ```bash
 # macOS 版
-xcodebuild -project MagicTower112.xcodeproj -scheme MagicTower112Mac -configuration Release build
+xcodebuild -project MagicTower112.xcodeproj -scheme MagicTower112Mac \
+  -configuration Release -derivedDataPath build build
 open build/Build/Products/Release/MagicTower112Mac.app
 
 # 逻辑测试
@@ -46,7 +47,7 @@ xcodebuild test -project MagicTower112.xcodeproj -scheme MagicTower112Mac -desti
 
 # iOS 真机包（免签名，TrollStore 之类可直接装）
 xcodebuild -project MagicTower112.xcodeproj -scheme MagicTower112 -configuration Release \
-  -sdk iphoneos -destination 'generic/platform=iOS' \
+  -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
   CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
 mkdir -p /tmp/mt/Payload && cp -R build/Build/Products/Release-iphoneos/MagicTower112.app /tmp/mt/Payload/
 (cd /tmp/mt && zip -qry MagicTower112.ipa Payload)

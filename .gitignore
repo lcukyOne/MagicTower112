@@ -2,9 +2,9 @@
 
 # 构建产物
 build/
-build_mac/
-build_test/
+build_*/
 DerivedData/
+*.ipa
 
 # Xcode 用户级状态
 xcuserdata/

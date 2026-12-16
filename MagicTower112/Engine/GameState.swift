@@ -51,7 +51,7 @@ struct WarningRecord {
     /// 为什么打不过，给玩家一句人话
     var reason: String {
         if loss == nil {
-            return "攻击 \(player.atk) 打不穿防御 \(monster.def)，一个回合都磨不动"
+            return "攻击 \(player.atk) 打不穿防御 \(monster.def)，一个回合都磨不动 —— 回上一层把攻击练上去再来"
         }
         if let loss {
             return "打完要掉 \(loss) 生命，你只剩 \(player.hp)，会直接倒下"
@@ -200,6 +200,10 @@ final class GameState: ObservableObject {
         land(at: MapData.initPos, layer: floor, fallbackFrom: MapData.finPos)
         if floor == 18 && !flag("thiefPath18") {
             message("公主的房间被隐藏地面封住 —— 第 4 层的小偷也许能帮你（需要星光神榔）。")
+        }
+        // 第 8 层入口是个只有一条出路的小房间：红蝙蝠（防御 90）挡着
+        if floor == 8 {
+            message("第 8 层只有一条出路：红蝙蝠防御 90 —— 攻不上去就先回第 7 层补属性。")
         }
     }
 

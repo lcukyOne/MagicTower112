@@ -7,6 +7,25 @@
 //
 
 import SpriteKit
+
+/// 全局播放速度：战斗演出、地图帧动画、连续走路的间隔都跟着它走
+enum GameSpeed {
+    private static let key = "MagicTower112.speed.v1"
+
+    static var multiplier: Double = {
+        let v = UserDefaults.standard.double(forKey: key)
+        return v <= 0 ? 1 : v
+    }()
+
+    static func cycle() {
+        multiplier = multiplier >= 4 ? 1 : (multiplier < 2 ? 2 : 4)
+        UserDefaults.standard.set(multiplier, forKey: key)
+    }
+
+    static func scale(_ t: TimeInterval) -> TimeInterval { t / multiplier }
+
+    static var title: String { "速度 ×\(Int(multiplier))" }
+}
 #if canImport(UIKit)
 import UIKit
 #elseif canImport(AppKit)
@@ -54,7 +73,16 @@ final class GameScene: SKScene {
     private var toolForecast: SKNode?
     private var toolJump: SKNode?
     private var toolRestart: SKNode?
+    private var toolSpeed: SKNode?
+    private var toolSpeedLabel: SKLabelNode?
     private var restartArmedUntil: TimeInterval = 0
+
+#if !canImport(UIKit)
+    /// 按住方向键连续走：记下按住的键，update 里按固定间隔补步
+    private var heldDirections: [UInt16] = []
+    private var lastStepAt: TimeInterval = 0
+    private var keyUpMonitor: Any?
+#endif
 
     // MARK: - 对话面板
 
@@ -113,6 +141,10 @@ final class GameScene: SKScene {
         keyMonitorToken = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self else { return event }
             return self.handleHardwareKey(event) ? nil : event
+        }
+        keyUpMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyUp) { [weak self] event in
+            self?.heldDirections.removeAll { $0 == event.keyCode }
+            return event
         }
     }
 #endif
@@ -396,11 +428,25 @@ final class GameScene: SKScene {
         lastUpdate = currentTime
 
         state.tick(dt)
+#if !canImport(UIKit)
+        if let code = heldDirections.last,
+           CACurrentMediaTime() - lastStepAt >= GameSpeed.scale(0.10) {
+            switch code {
+            case 126, 13: move(.up)
+            case 125, 1:  move(.down)
+            case 123, 0:  move(.left)
+            case 124, 2:  move(.right)
+            default: break
+            }
+            lastStepAt = CACurrentMediaTime()
+        }
+#endif
 
         // 原版：每 0.5s 在 map0 / map1 两套贴图之间整体切换，做出火海、水面的流动感
         frameAccumulator += dt
-        if frameAccumulator >= 0.5 {
-            frameAccumulator -= 0.5
+        let framePeriod = GameSpeed.scale(0.5)
+        if frameAccumulator >= framePeriod {
+            frameAccumulator -= framePeriod
             frameIndex = frameIndex == 1 ? 2 : 1
             refreshTiles()
         }
@@ -590,15 +636,35 @@ final class GameScene: SKScene {
         toolForecast = makeButton("btn_forecast", "怪物手册 F", x: 952)
         toolJump = makeButton("btn_jump", "楼层跳跃 J", x: 1096)
         toolRestart = makeButton("btn_restart", "重新开始", x: 150, y: 26)
+        toolSpeed = makeButton("btn_speed", GameSpeed.title, x: 300, y: 26)
+        toolSpeedLabel = toolSpeed?.children.compactMap { $0 as? SKLabelNode }.first
     }
 
     private func refreshToolButtons() {
         toolForecast?.isHidden = !state.items.hasForecast
         toolJump?.isHidden = !state.items.hasJump
         toolRestart?.isHidden = false
+        toolSpeed?.isHidden = false
+        toolSpeedLabel?.text = GameSpeed.title
+    }
+
+    private func cycleSpeed() {
+        GameSpeed.cycle()
+        toolSpeedLabel?.text = GameSpeed.title
+        showToast("战斗速度 ×\(Int(GameSpeed.multiplier))")
     }
 
     /// 重新开始要问一句，免得手滑把进度清了：先按一次「上膛」，4 秒内再确认才真的重来
+#if !canImport(UIKit)
+    /// 按下方向键：立刻走一步，同时记下来，按住就一直走
+    private func stepFromKey(_ code: UInt16, _ direction: Direction) {
+        if heldDirections.last != code { heldDirections.removeAll { $0 == code } }
+        heldDirections.append(code)
+        move(direction)
+        lastStepAt = CACurrentMediaTime()
+    }
+#endif
+
     private func confirmRestart() {
         guard state.battle == nil else { return }
         let now = CACurrentMediaTime()
@@ -663,6 +729,8 @@ final class GameScene: SKScene {
     /// 返回 true 表示这个按键被游戏吃掉了，窗口级监听器据此拦截事件。
     func handleHardwareKey(_ event: NSEvent) -> Bool {
         guard !event.modifierFlags.contains(.command) else { return false }
+        // 系统自带的按键重复不要：连续走由 update 里的定时器负责，否则会走两倍速
+        if event.isARepeat { return true }
 
         // 结局页：回车 = 再玩一次，空格 / Esc = 留在这里
         if case .ending = state.modal {
@@ -685,6 +753,7 @@ final class GameScene: SKScene {
         case "f": toggleForecast(); return true
         case "j": toggleJump();    return true
         case "r": confirmRestart(); return true
+        case "p": cycleSpeed();    return true
         default: break
         }
 
@@ -696,10 +765,10 @@ final class GameScene: SKScene {
                 refreshAll()
             }
             return true
-        case 126: move(.up);        return true
-        case 125: move(.down);      return true
-        case 123: move(.left);      return true
-        case 124: move(.right);     return true
+        case 126: stepFromKey(126, .up);    return true
+        case 125: stepFromKey(125, .down);  return true
+        case 123: stepFromKey(123, .left);  return true
+        case 124: stepFromKey(124, .right); return true
         case 49:
             if state.isDialogueActive {
                 advanceDialogue()
@@ -710,10 +779,10 @@ final class GameScene: SKScene {
             return true
         default:
             switch event.charactersIgnoringModifiers?.lowercased() {
-            case "w": move(.up);    return true
-            case "s": move(.down);  return true
-            case "a": move(.left);  return true
-            case "d": move(.right); return true
+            case "w": stepFromKey(13, .up);    return true
+            case "s": stepFromKey(1, .down);   return true
+            case "a": stepFromKey(0, .left);   return true
+            case "d": stepFromKey(2, .right);  return true
             default: return false
             }
         }
@@ -792,6 +861,8 @@ final class GameScene: SKScene {
             refreshAll()
         } else if name == "btn_restart" {
             confirmRestart()
+        } else if name == "btn_speed" {
+            cycleSpeed()
         }
     }
 }

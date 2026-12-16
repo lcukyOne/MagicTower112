@@ -327,7 +327,7 @@ final class BattlePanel: SKNode {
     private func playRoundAnimation(record: BattleRecord, before: Player,
                                     monster: SKSpriteNode, heroFlash: SKShapeNode,
                                     hpLabel: SKLabelNode, heroAt: CGPoint) {
-        let rounds = max(1, min(record.hits, 6))
+        let rounds = max(1, min(record.hits, GameSpeed.multiplier >= 4 ? 2 : (GameSpeed.multiplier >= 2 ? 3 : 6)))
         var chunks: [Int] = Array(repeating: record.loss / rounds, count: rounds)
         if record.loss % rounds != 0 { chunks[rounds - 1] += record.loss % rounds }
 
@@ -346,12 +346,12 @@ final class BattlePanel: SKNode {
                 Sfx.shared.play("sfx_hit")
 
                 monster.run(.sequence([
-                    .moveBy(x: 30 * self.k, y: 0, duration: 0.06),
-                    .moveBy(x: -30 * self.k, y: 0, duration: 0.10),
+                    .moveBy(x: 30 * self.k, y: 0, duration: GameSpeed.scale(0.06)),
+                    .moveBy(x: -30 * self.k, y: 0, duration: GameSpeed.scale(0.10)),
                 ]))
 
-                heroFlash.run(.sequence([.fadeAlpha(to: 0.45, duration: 0.04),
-                                         .fadeAlpha(to: 0, duration: 0.12)]))
+                heroFlash.run(.sequence([.fadeAlpha(to: 0.45, duration: GameSpeed.scale(0.04)),
+                                         .fadeAlpha(to: 0, duration: GameSpeed.scale(0.12))]))
 
                 let damage = SKLabelNode(fontNamed: "PingFangSC-Heavy")
                 damage.text = "-\(hit)"
@@ -361,16 +361,16 @@ final class BattlePanel: SKNode {
                 damage.zPosition = 10
                 self.content.addChild(damage)
                 damage.run(.sequence([
-                    .group([.moveBy(x: 0, y: 34 * self.k, duration: 0.34),
+                    .group([.moveBy(x: 0, y: 34 * self.k, duration: GameSpeed.scale(0.34)),
                             .sequence([.wait(forDuration: 0.18), .fadeOut(withDuration: 0.16)])]),
                     .removeFromParent(),
                 ]))
             })
-            actions.append(.wait(forDuration: 0.24))
+            actions.append(.wait(forDuration: GameSpeed.scale(0.24)))
             actions.append(.run { hpLabel.text = text })
         }
 
-        actions.append(.wait(forDuration: 0.15))
+        actions.append(.wait(forDuration: GameSpeed.scale(0.15)))
         actions.append(.run { [weak self] in
             Sfx.shared.play("sfx_win")
             self?.onFinished?()

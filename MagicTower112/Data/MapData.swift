@@ -10,7 +10,7 @@ import Foundation
 
 enum MapData {
     /// 27 层 × 11 行 × 11 列 = 3267 格
-    static let floors: [[[Int]]] = [
+    private static let rawFloors: [[[Int]]] = [
         [ // 第 0 层
             [1, 20, 20, 20, 20, 13, 20, 20, 20, 20, 1],
             [1, 20, 20, 20, 20, 0, 20, 20, 20, 20, 1],
@@ -416,7 +416,7 @@ enum MapData {
         (5, 4),
         (5, 8),
         (5, 2),
-        (1, 5)
+        (1, 5),
     ]
 
     static let tileSize: CGFloat = 72
@@ -424,4 +424,21 @@ enum MapData {
     static let rows = 11
     /// 设计分辨率 = GameBg.png 原始尺寸 = 18×72 与 13×72
     static let designSize = CGSize(width: 1296, height: 936)
+
+    // MARK: - 手工补丁（build_assets.py 生成不了的部分）
+
+    /// 目前没有需要改地图的补丁：塔顶商店改成 HUD 按钮随时可开（不占地图格），
+    /// 这里保留机制，将来要改某一层某一格就直接往里加一条。
+    private static let patches: [(layer: Int, col: Int, row: Int, tile: Int)] = []
+
+    /// 对外使用的楼层数据 = 原始数据 + 手工补丁
+    static let floors: [[[Int]]] = {
+        var data = rawFloors
+        for p in patches where data.indices.contains(p.layer) {
+            if data[p.layer].indices.contains(p.row), data[p.layer][p.row].indices.contains(p.col) {
+                data[p.layer][p.row][p.col] = p.tile
+            }
+        }
+        return data
+    }()
 }

@@ -176,11 +176,25 @@ enum Shops {
         ]
     )
 
+    /// 6：塔顶商人 —— 21 层之后的单向段没有商店，打怪攒的金币和经验会白攒，
+    /// 所以做成可随时召唤的店（HUD 上的「商人 B」），22 层地图上那格也用同一份价目。
+    static let rooftop = Shop(
+        title: "塔顶商人",
+        iconTile: 22,
+        items: [
+            ShopItem(title: "增加 20 点攻击（100 金币）", cost: money(100), gain: ShopGain(atk: 20)),
+            ShopItem(title: "增加 20 点防御（100 金币）", cost: money(100), gain: ShopGain(def: 20)),
+            ShopItem(title: "增加 17 点攻击（95 点经验）", cost: exp(95), gain: ShopGain(atk: 17)),
+            ShopItem(title: "增加 17 点防御（95 点经验）", cost: exp(95), gain: ShopGain(def: 17)),
+        ]
+    )
+
     /// 按楼层 + 格子类型挑商店，对应原版 MTGame 的分发逻辑
     static func shop(floor: Int, tile: Int) -> Shop? {
         switch (tile, floor) {
         case (22, 3): return floor3
         case (22, 11): return floor11
+        case (22, 22): return rooftop
         case (26, 5): return elder5
         case (27, 5): return merchant5
         case (27, 12): return merchant12

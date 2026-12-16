@@ -24,6 +24,34 @@ extension GameScene {
         let args = ProcessInfo.processInfo.arguments
         guard args.contains("-autoplay") else { return }
 
+        if args.contains("-longline") {
+            // 最长的一段台词（十字架交给仙子那段，含多行 + 超长单行）
+            state.startDialogue(DialogueTable.lines(1))
+            for _ in 0..<1 { state.advanceDialogue() }
+            refreshAll()
+            return
+        }
+
+        if args.contains("-dragon") {
+            // 26 层最终 boss：验证怪物手册里能看到魔龙
+            state.debugSetup(floor: 26, col: 5, row: 7, giveItems: true)
+            state.setFlag("hasFireStaff")
+            state.setFlag("hasHeartStaff")
+            state.openForecast()
+            refreshAll()
+            return
+        }
+
+        if args.contains("-roof") {
+            // 塔顶：站到 22 层入口，验证「塔顶商人」摆位与 21 层后禁跳跃
+            state.debugSetup(floor: 22, col: 5, row: 2, money: 3200, exp: 2600, giveItems: true)
+            state.debugSetAttack(2848)
+            state.debugSetDef(3007)
+            state.debugSetHp(15848)
+            refreshAll()
+            return
+        }
+
         if args.contains("-shop") {
             state.debugSetup(floor: 3, col: 5, row: 1, money: 260)
             state.openShop(Shops.floor3)

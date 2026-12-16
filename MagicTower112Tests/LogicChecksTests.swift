@@ -274,6 +274,90 @@ after.handleTile(28, col: 5, row: 4)
 check(after.dialogueSpeakerName.contains("公"), "公主对话的说话人是公主")
 check(after.dialogueLines == EndingTable.princessAfterClear, "通关后公主换成另一段台词")
 
+// MARK: - 10.5 通关后反馈的五条修正
+
+// ①对话框：90 条台词 + 结局台词都必须塞进框里（换行不越界、行数不超高）
+var overflowLines: [String] = []
+for (_, lines) in DialogueTable.all {
+    for line in lines where !line.isEmpty {
+        if !TextFit.fits(line) { overflowLines.append(String(line.prefix(18))) }
+    }
+}
+for line in EndingTable.princessAfterClear + EndingTable.dragonDeath where !line.isEmpty {
+    if !TextFit.fits(line) { overflowLines.append(String(line.prefix(18))) }
+}
+check(overflowLines.isEmpty, "所有台词都能塞进对话框（越界：\(overflowLines)）")
+check(TextFit.fits("如果你找到那个铁榔头，就把它带到第七层去，那里的老人会告诉你它的来历"),
+      "用户截图里顶出右边框的那句已经能放下")
+
+// ②21 层之后楼层跳跃失效（楼梯回不去，罗盘也不该例外）
+let locked = GameState()
+locked.debugSetup(floor: 22, col: 5, row: 0, giveItems: true)
+locked.openJump()
+var lockedOpenedJump = false
+if case .jump = locked.modal { lockedOpenedJump = true }
+check(!lockedOpenedJump, "第 22 层不能开楼层跳跃")
+check(locked.consumeToast()?.contains("罗盘") == true, "第 22 层点跳跃给出「罗盘失效」提示")
+locked.jump(to: 5)
+check(locked.floor == 22, "第 22 层调用 jump(5) 也不会被拉回第 5 层")
+let openFloor = GameState()
+openFloor.debugSetup(floor: 10, col: 5, row: 5, giveItems: true)
+openFloor.openJump()
+var floor10OpenedJump = false
+if case .jump = openFloor.modal { floor10OpenedJump = true }
+check(floor10OpenedJump, "第 10 层还能正常开跳跃面板")
+
+// ③塔顶商人：21 层之后随时能开，钱和经验都花得掉（不再依赖地图上的商店格）
+check(MapData.floors[22][2][4] == 0, "22 层地图没被塞进商店格（入口房保持原样）")
+let rooftop = GameState()
+rooftop.debugSetup(floor: 24, col: 5, row: 1, money: 3200, exp: 2600)
+rooftop.openShop(Shops.rooftop)
+var openedRooftopShop = false
+if case .shop = rooftop.modal { openedRooftopShop = true }
+check(openedRooftopShop, "24 层能开塔顶商人面板")
+// 买 20 点攻击：扣 100 金、攻 +20
+let roofAtkBefore = rooftop.player.atk, roofMoneyBefore = rooftop.player.money
+_ = rooftop.buy(0, in: Shops.rooftop)
+check(rooftop.player.atk == roofAtkBefore + 20 && rooftop.player.money == roofMoneyBefore - 100,
+      "塔顶商人「100 金换 20 攻」生效")
+// 买 17 点防御（经验档）：扣 95 经验、防 +17
+let roofDefBefore = rooftop.player.def, roofExpBefore = rooftop.player.exp
+_ = rooftop.buy(3, in: Shops.rooftop)
+check(rooftop.player.def == roofDefBefore + 17 && rooftop.player.exp == roofExpBefore - 95,
+      "塔顶商人「95 经验换 17 防」生效")
+let rooftopShop = Shops.shop(floor: 22, tile: 22)
+check(rooftopShop?.items.count == 4, "塔顶商人 4 件商品")
+check(rooftopShop?.items.contains { if case .money = $0.cost { return true } else { return false } } == true,
+      "塔顶商人收金币")
+check(rooftopShop?.items.contains { if case .exp = $0.cost { return true } else { return false } } == true,
+      "塔顶商人收经验")
+// 22 层到 26 层之间不能断供：从 22 层入口走得到商店
+check(MapData.initPos[22].col != 4 || MapData.initPos[22].row != 2,
+      "22 层入口与商店格不是同一格（入口不会被商店顶掉）")
+
+// ④仙子交完十字架就消失，不会留一个过时的对话
+var fairySpot = (col: -1, row: -1)
+for r in 0..<MapData.rows {
+    for c in 0..<MapData.columns where MapData.floors[0][r][c] == 24 { fairySpot = (c, r) }
+}
+check(fairySpot.col >= 0, "第 0 层地图上有仙子格")
+let fairy = GameState()
+fairy.debugSetup(floor: 0, col: 5, row: 8)
+fairy.setFlag("fairyIntro")
+fairy.modifyItems { $0.hasCross = true }
+fairy.handleTile(24, col: fairySpot.col, row: fairySpot.row)
+check(fairy.tile(col: fairySpot.col, row: fairySpot.row) == 24, "对话没走完之前仙子还在格子上")
+while fairy.isDialogueActive { fairy.advanceDialogue() }
+check(fairy.tile(col: fairySpot.col, row: fairySpot.row) == 0, "仙子给完三分之一加成后消失")
+check(fairy.flag("fairyBoost"), "十字架加成只给一次")
+
+// ⑤最终 boss 在怪物手册里能看到
+let bossFloor = GameState()
+bossFloor.debugSetup(floor: 26, col: 5, row: 7)
+let bossList = bossFloor.monstersOnCurrentFloor()
+check(bossList.contains { $0.tileID == 198 }, "26 层手册里有魔龙")
+check(EndingTable.bothStaffsReady.contains("灵杖"), "灵杖提示文案仍在（结局链依赖它）")
+
 // MARK: - 11. 防卡死
 
 // 没有钥匙时点门要有反馈，不能静默无反应

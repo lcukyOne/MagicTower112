@@ -1,7 +1,7 @@
 import re
 # --- 地图 ---
 s=open('Data/MapData.swift').read()
-i=s.index('static let floors'); j=s.index('static let initPos')
+i=s.index('rawFloors'); j=s.index('static let initPos')
 rows=[list(map(int,re.findall(r'\d+',m))) for m in re.findall(r'\[([^\[\]]+)\]', s[i:j])]
 rows=[r for r in rows if len(r)==11]
 floors=[rows[k*11:(k+1)*11] for k in range(len(rows)//11)]

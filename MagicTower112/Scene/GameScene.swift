@@ -72,6 +72,7 @@ final class GameScene: SKScene {
     private let toolLayer = SKNode()
     private var toolForecast: SKNode?
     private var toolJump: SKNode?
+    private var toolShop: SKNode?
     private var toolRestart: SKNode?
     private var toolSpeed: SKNode?
     private var toolSpeedLabel: SKLabelNode?
@@ -222,7 +223,7 @@ final class GameScene: SKScene {
     // MARK: - 对话面板
 
     private func buildDialogueBox() {
-        let boxSize = CGSize(width: 860, height: 320)
+        let boxSize = CGSize(width: TextFit.boxWidth, height: TextFit.boxHeight)
 
         dialogueBox.position = CGPoint(x: mapOffsetX + tileSize * 5.5, y: 250)
         dialogueBox.zPosition = 30
@@ -280,28 +281,10 @@ final class GameScene: SKScene {
         dialogueBox.isHidden = false
         dialogueName.text = state.dialogueSpeakerName
         dialoguePortrait.texture = TextureStore.named("t\(state.dialogueSpeakerTile)")
-        dialogueText.text = wrapped(line, font: PlatformFont.systemFont(ofSize: 25), maxWidth: 700)
-    }
-
-    /// SKLabelNode 不支持自动换行，按像素宽度自己断行（中文按字断）
-    private func wrapped(_ text: String, font: PlatformFont, maxWidth: CGFloat) -> String {
-        let attributes: [NSAttributedString.Key: Any] = [.font: font]
-        var lines: [String] = []
-        for paragraph in text.components(separatedBy: "\n") {
-            var line = ""
-            for character in paragraph {
-                let candidate = line + String(character)
-                let width = (candidate as NSString).size(withAttributes: attributes).width
-                if width > maxWidth, !line.isEmpty {
-                    lines.append(line)
-                    line = String(character)
-                } else {
-                    line = candidate
-                }
-            }
-            lines.append(line)
-        }
-        return lines.joined(separator: "\n")
+        // 换行 + 字号自适应交给 TextFit（用 PingFang 真实字体量宽度，长台词自动缩字号）
+        let fitted = TextFit.fit(line)
+        dialogueText.fontSize = fitted.size
+        dialogueText.text = fitted.text
     }
 
     // MARK: - 坐标换算
@@ -635,6 +618,7 @@ final class GameScene: SKScene {
 
         toolForecast = makeButton("btn_forecast", "怪物手册 F", x: 952)
         toolJump = makeButton("btn_jump", "楼层跳跃 J", x: 1096)
+        toolShop = makeButton("btn_shop", "商人 B", x: 808)
         toolRestart = makeButton("btn_restart", "重新开始", x: 150, y: 26)
         toolSpeed = makeButton("btn_speed", GameSpeed.title, x: 300, y: 26)
         toolSpeedLabel = toolSpeed?.children.compactMap { $0 as? SKLabelNode }.first
@@ -642,10 +626,23 @@ final class GameScene: SKScene {
 
     private func refreshToolButtons() {
         toolForecast?.isHidden = !state.items.hasForecast
-        toolJump?.isHidden = !state.items.hasJump
+        toolJump?.isHidden = !state.items.hasJump || state.floor >= 21
+        // 21 层之后没有商店可走，给一个随时能开的塔顶商人（钱和经验不白攒）
+        toolShop?.isHidden = state.floor < 21
         toolRestart?.isHidden = false
         toolSpeed?.isHidden = false
         toolSpeedLabel?.text = GameSpeed.title
+    }
+
+    /// 21 层之后随时开塔顶商人；面板开着再按一次就关掉
+    private func toggleShop() {
+        guard state.floor >= 21 else { return }
+        if case .shop = state.modal {
+            state.closeModal()
+        } else {
+            state.openShop(Shops.rooftop)
+        }
+        refreshAll()
     }
 
     private func cycleSpeed() {
@@ -752,6 +749,7 @@ final class GameScene: SKScene {
         switch event.charactersIgnoringModifiers?.lowercased() {
         case "f": toggleForecast(); return true
         case "j": toggleJump();    return true
+        case "b": toggleShop();    return true
         case "r": confirmRestart(); return true
         case "p": cycleSpeed();    return true
         default: break
@@ -856,6 +854,8 @@ final class GameScene: SKScene {
         if name == "btn_forecast" {
             state.openForecast()
             refreshAll()
+        } else if name == "btn_shop" {
+            toggleShop()
         } else if name == "btn_jump" {
             state.openJump()
             refreshAll()

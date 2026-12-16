@@ -122,7 +122,9 @@ extension GameState {
                         p.atk = p.atk * 4 / 3
                         p.def = p.def * 4 / 3
                     }
-                    self?.message("仙子把力量借给了你：生命、攻击、防御各提升三分之一")
+                    // 仙子把力量给完就散作光点离开，免得留一个「十字架在七楼」的过时台词
+                    self?.clearTile(col: col, row: row)
+                    self?.message("仙子把力量借给了你：生命、攻击、防御各提升三分之一，随后化作光点消失了")
                 }
             } else {
                 message("仙子：十字架在七楼，去把它带回来。")

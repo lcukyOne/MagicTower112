@@ -1,6 +1,6 @@
 import re
 s=open('Data/MapData.swift').read()
-i=s.index('static let floors'); j=s.index('static let initPos')
+i=s.index('rawFloors'); j=s.index('static let initPos')
 body=s[i:j]
 # 拆 27 层：每层 11 个 [ ... ] 行
 rows=[list(map(int,re.findall(r'\d+',m))) for m in re.findall(r'\[([^\[\]]+)\]', body)]

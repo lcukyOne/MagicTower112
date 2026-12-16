@@ -132,6 +132,10 @@ final class GameState: ObservableObject {
                 if let monster = Monster.byTile[id] { result.append(monster) }
             }
         }
+        // 最终 boss 是特殊格子（198），不在 40…70 里，单独补进手册
+        if map[floor].contains(where: { $0.contains(198) }) {
+            result.append(bothStaffsReady ? Monster.dragonBody : Monster.dragonSealed)
+        }
         return result.sorted { $0.tileID < $1.tileID }
     }
 
@@ -200,6 +204,10 @@ final class GameState: ObservableObject {
         land(at: MapData.initPos, layer: floor, fallbackFrom: MapData.finPos)
         if floor == 18 && !flag("thiefPath18") {
             message("公主的房间被隐藏地面封住 —— 第 4 层的小偷也许能帮你（需要星光神榔）。")
+        }
+        // 21 层往上是单程：再上一层就没有下楼的楼梯了，跳跃也一起失效
+        if floor == 21 {
+            message("第 21 层是最后一处能回头的地方 —— 再往上，罗盘和楼梯都回不去了。")
         }
         // 第 8 层入口是个只有一条出路的小房间：红蝙蝠（防御 90）挡着
         if floor == 8 {
@@ -282,6 +290,11 @@ final class GameState: ObservableObject {
 
     func openJump() {
         guard items.hasJump else { return }
+        // 21 层之后是单向的：楼梯回不去，罗盘也不该例外
+        guard floor < 21 else {
+            message("风之罗盘在第 21 层之后失效了 —— 这一段只能往前。")
+            return
+        }
         modal = .jump
     }
 
@@ -316,7 +329,7 @@ final class GameState: ObservableObject {
 
     /// 风之罗盘跳层：原版 JumpUtil 跳到目标层后落在 initPos
     func jump(to target: Int) {
-        guard map.indices.contains(target) else { return }
+        guard map.indices.contains(target), floor < 21, target <= 20 else { return }
         floor = target
         maxFloor = max(maxFloor, floor)
         if MapData.initPos.indices.contains(target) {

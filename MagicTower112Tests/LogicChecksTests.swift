@@ -375,6 +375,68 @@ check(princessGate.floor == 18, "从 17 层走上 18 层")
 check(princessGate.consumeToast()?.contains("小偷") == true, "进 18 层时提示公主房要小偷打通")
 
 
+// MARK: - 12. 自动寻路（点远处格子）
+
+// 把方向序列回放成坐标序列，用来验证路径没有踩墙、没有踩怪
+func replay(grid: [[Int]], start: (col: Int, row: Int), dirs: [Direction]) -> [(col: Int, row: Int)] {
+    var pos = start
+    var trace = [pos]
+    for d in dirs {
+        pos = (pos.col + d.delta.dCol, pos.row + d.delta.dRow)
+        trace.append(pos)
+    }
+    return trace
+}
+
+// 直走廊：3 列 5 行全空，从最下一行走到最上一行
+let corridor = Array(repeating: Array(repeating: 0, count: 3), count: 5)
+let straight = Pathfinder.directions(grid: corridor, start: (1, 4), goal: (1, 0))
+check(straight == [.up, .up, .up, .up], "直走廊 4 步向上（\(straight.count) 步）")
+
+// 中间挡一堵墙，必须绕行，且全程不踩墙
+let detour: [[Int]] = [
+    [0, 1, 0],
+    [0, 0, 0],
+    [0, 0, 0],
+]
+let around = Pathfinder.directions(grid: detour, start: (0, 0), goal: (2, 0))
+let aroundTrace = replay(grid: detour, start: (0, 0), dirs: around)
+check(around.count == 4, "绕墙路径 4 步（\(around.count) 步）")
+check(aroundTrace.allSatisfy { detour[$0.row][$0.col] == 0 }, "绕墙路径全程不踩墙")
+check(aroundTrace.last! == (2, 0), "绕墙路径终点正确")
+
+// 目标是怪（不可站人）：走到它旁边就停，不能撞进去
+var monsterGrid = Array(repeating: Array(repeating: 0, count: 3), count: 3)
+monsterGrid[0][2] = 65
+let toMonster = Pathfinder.directions(grid: monsterGrid, start: (0, 2), goal: (2, 0))
+let toMonsterTrace = replay(grid: monsterGrid, start: (0, 2), dirs: toMonster)
+check(!toMonster.isEmpty, "怪物格也能给出路径（走到旁边）")
+check(toMonsterTrace.allSatisfy { $0 != (2, 0) }, "不会踩进怪物格")
+let last = toMonsterTrace.last!
+check(abs(last.col - 2) + abs(last.row - 0) == 1, "停在怪物旁边一格（\(last)）")
+
+// 道具格可穿过（路过顺手捡）
+var pickupGrid = Array(repeating: Array(repeating: 0, count: 3), count: 1)
+pickupGrid[0][1] = 6
+let throughItem = Pathfinder.directions(grid: pickupGrid, start: (0, 0), goal: (2, 0))
+check(throughItem.count == 2, "道具格可以穿过（\(throughItem.count) 步）")
+
+// 完全封死：给不出路径，不会乱走
+let sealed: [[Int]] = [
+    [0, 1, 0],
+    [1, 1, 1],
+    [0, 1, 0],
+]
+check(Pathfinder.directions(grid: sealed, start: (0, 0), goal: (2, 2)).isEmpty, "封死时返回空路径")
+
+// 起点即终点
+check(Pathfinder.directions(grid: corridor, start: (1, 1), goal: (1, 1)).isEmpty, "点自己所站格不出路径")
+
+// 真地图冒烟测试：点自己所站格不给路径
+let pathState = GameState()
+check(pathState.pathDirections(toCol: pathState.player.col, row: pathState.player.row).isEmpty,
+      "真地图：点自己所站格无路径")
+
         XCTAssertTrue(failures.isEmpty,
                       "\(failures.count)/\(passed + failures.count) 项失败：\n"
                       + failures.map { "❌ " + $0 }.joined(separator: "\n"))

@@ -80,11 +80,23 @@ final class GameScene: SKScene {
     private var toolSpeedLabel: SKLabelNode?
     private var restartArmedUntil: TimeInterval = 0
 
+    /// 键盘按住 / 手指按住拖动的补步节流（两个平台共用）
+    private var lastStepAt: TimeInterval = 0
+
+    // MARK: - 自动寻路（两端共用）
+
+    private var pathQueue: [Direction] = []   // 点远处一格后待走的格子序列
+    private var pathStepClock: TimeInterval = 0
+    private var pathStepsWalked = 0
+
 #if !canImport(UIKit)
     /// 按住方向键连续走：记下按住的键，update 里按固定间隔补步
     private var heldDirections: [UInt16] = []
-    private var lastStepAt: TimeInterval = 0
     private var keyUpMonitor: Any?
+#else
+    /// 手指按住某个方向不放时连续走；从按钮上起手的拖动不算走位
+    private var panDirection: Direction?
+    private var panIgnored = false
 #endif
 
     // MARK: - 对话面板
@@ -301,11 +313,49 @@ final class GameScene: SKScene {
         return CGPoint(x: x, y: sceneHeight - topY)
     }
 
-    /// 点击位置落在与玩家正交相邻的格子上时，返回走向那一格的方向
-    private func adjacentDirection(at point: CGPoint) -> Direction? {
+    /// 点击位置落在哪一格；不在 11×11 地图范围内返回 nil
+    private func cell(at point: CGPoint) -> (col: Int, row: Int)? {
         let col = Int(((point.x - mapOffsetX) / tileSize).rounded(.down))
         let row = Int(((sceneHeight - point.y - mapOffsetY) / tileSize).rounded(.down))
         guard (0..<MapData.columns).contains(col), (0..<MapData.rows).contains(row) else { return nil }
+        return (col, row)
+    }
+
+    // MARK: - 自动寻路
+
+    private func startPath(toCol col: Int, row: Int) {
+        let directions = state.pathDirections(toCol: col, row: row)
+        guard !directions.isEmpty else { return }
+        pathQueue = directions
+        pathStepClock = 0
+        pathStepsWalked = 0
+    }
+
+    /// 走寻路的一格：不逐格落盘、脚步隔一步响一次，免得走十格像打字机
+    private func walkAlongPath(_ direction: Direction) {
+        guard !state.isInteracting else { stopPath(); return }
+        let before = state.player
+        state.step(direction)
+        let moved = state.player.col != before.col || state.player.row != before.row
+        pathStepsWalked += 1
+        if moved, pathStepsWalked % 2 == 1 { Sfx.shared.play("sfx_step") }
+        refreshAll()
+        // 撞墙（理论上不该发生）、走上触发格、走到终点都停
+        if !moved || state.isInteracting || pathQueue.isEmpty { stopPath() }
+    }
+
+    private func stopPath() {
+        guard !pathQueue.isEmpty else { return }
+        pathQueue.removeAll()
+        pathStepClock = 0
+        state.persist()
+    }
+
+    /// 点击位置落在与玩家正交相邻的格子上时，返回走向那一格的方向
+    private func adjacentDirection(at point: CGPoint) -> Direction? {
+        guard let cell = cell(at: point) else { return nil }
+        let col = cell.col
+        let row = cell.row
 
         let dc = col - state.player.col
         let dr = row - state.player.row
@@ -428,7 +478,23 @@ final class GameScene: SKScene {
             }
             lastStepAt = CACurrentMediaTime()
         }
+#else
+        // 手机上按住某个方向不放就一格一格连续走，抬手即停
+        if let dir = panDirection,
+           CACurrentMediaTime() - lastStepAt >= GameSpeed.scale(0.10) {
+            move(dir)
+            lastStepAt = CACurrentMediaTime()
+        }
 #endif
+
+        // 点远处格子后的自动寻路，步频跟速度档位走
+        if !pathQueue.isEmpty {
+            pathStepClock += dt
+            if pathStepClock >= GameSpeed.scale(0.09) {
+                pathStepClock = 0
+                walkAlongPath(pathQueue.removeFirst())
+            }
+        }
 
         // 原版：每 0.5s 在 map0 / map1 两套贴图之间整体切换，做出火海、水面的流动感
         frameAccumulator += dt
@@ -445,27 +511,37 @@ final class GameScene: SKScene {
 
 #if canImport(UIKit)
     private func buildGestures(on view: SKView) {
-        let directions: [(UISwipeGestureRecognizer.Direction, Direction)] = [
-            (.left, .left), (.right, .right), (.up, .up), (.down, .down),
-        ]
-        for (swipe, _) in directions {
-            let recognizer = UISwipeGestureRecognizer(target: self, action: #selector(handleSwipe(_:)))
-            recognizer.direction = swipe
-            view.addGestureRecognizer(recognizer)
-        }
+        // 原来挂了四个 UISwipeGestureRecognizer，一次滑动只走一格，走一层楼要划上百次。
+        // 换成一个 pan：滑动/按住某个方向就一格一格连续走，抬手即停；轻点仍然走一步或自动寻路。
+        let pan = UIPanGestureRecognizer(target: self, action: #selector(handlePan(_:)))
+        pan.cancelsTouchesInView = false   // 别把点击吞了，按钮和对话推进还要靠 touchesBegan
+        pan.maximumNumberOfTouches = 1
+        view.addGestureRecognizer(pan)
         isUserInteractionEnabled = true
     }
 
-    @objc private func handleSwipe(_ recognizer: UISwipeGestureRecognizer) {
-        let direction: Direction
-        switch recognizer.direction {
-        case .left: direction = .left
-        case .right: direction = .right
-        case .up: direction = .up
-        default: direction = .down
+    @objc private func handlePan(_ recognizer: UIPanGestureRecognizer) {
+        switch recognizer.state {
+        case .began:
+            // 从 HUD 按钮上起手的拖动不算走位（手势坐标是视图坐标，先换成场景坐标）
+            let viewPoint = recognizer.location(in: recognizer.view)
+            let point = convertPoint(fromView: viewPoint)
+            panIgnored = nodes(at: point).contains { ($0.name ?? "").hasPrefix("btn_") }
+            panDirection = nil
+            if !panIgnored { stopPath() }
+        case .changed:
+            guard !panIgnored else { return }
+            let offset = recognizer.translation(in: recognizer.view)
+            guard max(abs(offset.x), abs(offset.y)) >= 12 else { return }
+            panDirection = abs(offset.x) > abs(offset.y)
+                ? (offset.x > 0 ? .right : .left)
+                : (offset.y > 0 ? .down : .up)
+        default:
+            panDirection = nil
+            panIgnored = false
         }
-        move(direction)
     }
+
 #endif
 
     /// 点击推进对话（也供调试脚本调用）
@@ -479,6 +555,7 @@ final class GameScene: SKScene {
 
     /// 供 SwiftUI / 调试按钮调用
     func move(_ direction: Direction) {
+        stopPath()
         guard !state.isInteracting else { return }
         let before = state.player
         state.step(direction)
@@ -796,6 +873,8 @@ final class GameScene: SKScene {
     private func handleTap(at point: CGPoint) {
         // 战斗页期间不接受任何输入，等它自己放完
         if state.battle != nil { return }
+        // 任何点击都先打断正在进行的自动寻路
+        stopPath()
 
         switch state.modal {
         case .shop(let shop):
@@ -868,6 +947,12 @@ final class GameScene: SKScene {
             confirmRestart()
         } else if name == "btn_speed" {
             cycleSpeed()
+        }
+
+        // 点地图上远处的格子：自动寻路走过去。
+        // 相邻格上面已经按「走一步」处理了，这里只接远处；目标不可站人时停在它前一格。
+        if let cell = cell(at: point) {
+            startPath(toCol: cell.col, row: cell.row)
         }
     }
 }

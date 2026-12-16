@@ -22,3 +22,23 @@ swiftc -O -DDEBUG -sdk "$(xcrun --sdk macosx --show-sdk-path)" \
 - `audit.py`：解析 `Data/MapData.swift` + `Data/MonsterTable.swift`，算出逐层累计金币/经验/可得点数/需求/余量，并给出极限点数。
 - `count.py`：全图 tile 统计（钥匙 / 门 / 道具 / 怪物数量），用来核对钥匙收支。
 - 结论写在 `docs/数值体检.md`。
+
+## mtbot5 —— 带路线规划的自动打塔（实验）
+
+`mtbot5/main.swift`：用 Dijkstra 在 11×11 格子上算「走到每个有价值目标的代价」
+（空地 0 / 怪物=预计掉血 / 门=有钥匙 0 否���天堑 / 墙天堑），再按「收益 − 代价」挑目标，
+所以它会主动去找藏在怪后面的剑和盾。参数（奖励权重、道具价值、保留血量）随机重启搜索。
+
+编译：
+
+```
+swiftc -O -DDEBUG -sdk "$(xcrun --sdk macosx --show-sdk-path)" \
+  Models/*.swift Engine/*.swift Data/*.swift Support/Sfx.swift \
+  ../tools/mtbot5/main.swift -o /tmp/mtbot5
+/tmp/mtbot5          # 600 局随机重启，打印最远层分布
+/tmp/mtbot5 -one     # 单局逐回合 trace
+```
+
+现状（2026-12-16）：最好能到第 7 层（攻 69 / 防 35），600 局里 546 局死在第 3 层。
+第 3 层是真实的紧口：进层时攻 10 / 防 10 / 金 4，铁剑在 (0,0) 要穿过骷髅人（330 血换 5 金），
+商店要 25 金——顺序错一步血就烧光。这不是数值崩，是 bot 不会做「先买攻还是先拿剑」这种取舍。

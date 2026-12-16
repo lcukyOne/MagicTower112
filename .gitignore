@@ -1,0 +1,15 @@
+.DS_Store
+
+# 构建产物
+build/
+build_mac/
+build_test/
+DerivedData/
+
+# Xcode 用户级状态
+xcuserdata/
+*.xcuserstate
+*.xcscmblueprint
+
+# 对照用的 Java 原工程（第三方源码，本地参考，不入库）
+素材源/

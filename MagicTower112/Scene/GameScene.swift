@@ -1,0 +1,695 @@
+//
+//  GameScene.swift
+//  对应原版 com.mymt.MTGame.paintComponent() + Main.java 的键盘处理
+//
+//  设计分辨率直接用 1296×936 —— 等于 GameBg.png 的原始尺寸，
+//  也等于 72×18 与 72×13，所以原版 Java 里所有写死的坐标都能 1:1 搬过来。
+//
+
+import SpriteKit
+#if canImport(UIKit)
+import UIKit
+#elseif canImport(AppKit)
+import AppKit
+#endif
+
+final class GameScene: SKScene {
+
+    // MARK: - 常量（与原版对齐）
+
+    private let tileSize = MapData.tileSize          // 72
+    private let mapOffsetX = MapData.tileSize * 6    // 432
+    private let mapOffsetY = MapData.tileSize        // 72（从屏幕顶部量）
+    private let sceneHeight = MapData.designSize.height
+
+    // MARK: - 状态
+
+    let state: GameState
+    private var tileNodes: [[SKSpriteNode]] = []
+    private var playerNode = SKSpriteNode()
+    private var labels: [String: SKLabelNode] = [:]
+    private var timeLabel = SKLabelNode()
+    private var toastLabel = SKLabelNode()
+
+    private var frameIndex = 1
+    private var frameAccumulator: TimeInterval = 0
+    private var lastUpdate: TimeInterval = 0
+    private var toastGeneration = 0
+
+#if !canImport(UIKit)
+    private var keyMonitorToken: Any?
+    private var mouseMonitor: Any?
+#endif
+
+    // MARK: - 模态面板（商店 / 跳跃 / 怪物手册 / 战斗页）
+
+    private let modalLayer = SKNode()
+    private var shopPanel: ListPanel?
+    private var jumpPanel: ListPanel?
+    private var endingPanel: EndingPanel?
+    private var battleNode: BattlePanel?
+    private let toolLayer = SKNode()
+    private var toolForecast: SKNode?
+    private var toolJump: SKNode?
+
+    // MARK: - 对话面板
+
+    private let dialogueBox = SKNode()
+    private let dialogueText = SKLabelNode()
+    private let dialogueName = SKLabelNode()
+    private let dialoguePortrait = SKSpriteNode()
+
+    // MARK: - Init
+
+    init(state: GameState) {
+        self.state = state
+        super.init(size: MapData.designSize)
+        scaleMode = .aspectFit
+        backgroundColor = .black
+    }
+
+    required init?(coder aDecoder: NSCoder) { fatalError() }
+
+    // MARK: - 建场景
+
+    override func didMove(to view: SKView) {
+        buildBackground()
+        buildTiles()
+        buildPlayer()
+        buildHUD()
+        buildDialogueBox()
+        buildModalLayer()
+        buildToolButtons()
+        Sfx.shared.startMusic()          // BGM 进来就loop，切后台由 scenePhase 暂停
+#if canImport(UIKit)
+        buildGestures(on: view)
+#else
+        isUserInteractionEnabled = true
+#endif
+        refreshAll()
+#if DEBUG
+        runAutoPlayScriptIfNeeded()
+#endif
+#if !canImport(UIKit)
+        installKeyMonitor()
+#endif
+    }
+
+#if !canImport(UIKit)
+    /// SKView 在 macOS 上默认不是 first responder，直接在窗口层挂本地监听最省事。
+    private func installKeyMonitor() {
+        guard keyMonitorToken == nil else { return }
+        // SwiftUI 的 SpriteView 不会把点击转给场景，这里自己转坐标
+        mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown]) { [weak self] event in
+            guard let self, let view = self.view, event.window === view.window else { return event }
+            let inView = view.convert(event.locationInWindow, from: nil)
+            self.handleTap(at: self.convertPoint(fromView: inView))
+            return nil
+        }
+        keyMonitorToken = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self else { return event }
+            return self.handleHardwareKey(event) ? nil : event
+        }
+    }
+#endif
+
+    private func buildBackground() {
+        guard let texture = TextureStore.named("bg_game") else { return }
+        let bg = SKSpriteNode(texture: texture, size: MapData.designSize)
+        bg.position = CGPoint(x: size.width / 2, y: size.height / 2)
+        bg.zPosition = 0
+        addChild(bg)
+    }
+
+    private func buildTiles() {
+        tileNodes = (0..<MapData.rows).map { row in
+            (0..<MapData.columns).map { col in
+                let node = SKSpriteNode()
+                node.size = CGSize(width: tileSize, height: tileSize)
+                node.position = centerOf(col: col, row: row)
+                node.zPosition = 1
+                addChild(node)
+                return node
+            }
+        }
+    }
+
+    private func buildPlayer() {
+        playerNode.size = CGSize(width: tileSize, height: tileSize)
+        playerNode.zPosition = 5
+        addChild(playerNode)
+    }
+
+    // MARK: - HUD
+
+    private func buildHUD() {
+        // 原版 paintComponent 里的坐标（左上角原点，y 向下）
+        makeLabel("level", size: 30, javaX: 230, javaY: 150)
+        makeLabel("hp", size: 30, javaX: 220, javaY: 215)
+        makeLabel("atk", size: 30, javaX: 220, javaY: 270)
+        makeLabel("def", size: 30, javaX: 220, javaY: 325)
+        makeLabel("money", size: 30, javaX: 220, javaY: 385)
+        makeLabel("exp", size: 30, javaX: 220, javaY: 440)
+        makeLabel("yKey", size: 30, javaX: 240, javaY: 530)
+        makeLabel("bKey", size: 30, javaX: 240, javaY: 605)
+        makeLabel("rKey", size: 30, javaX: 240, javaY: 680)
+        makeLabel("floor", size: 30, javaX: 200, javaY: 750)
+
+        timeLabel = makeLabel("time", size: 25, javaX: 80, javaY: 855)
+
+        toastLabel.fontName = "PingFangSC-Semibold"
+        toastLabel.fontSize = 26
+        toastLabel.fontColor = .white
+        toastLabel.horizontalAlignmentMode = .center
+        toastLabel.verticalAlignmentMode = .center
+        toastLabel.position = CGPoint(x: mapOffsetX + tileSize * 5.5, y: 112)
+        toastLabel.zPosition = 20
+        toastLabel.alpha = 0
+        addChild(toastLabel)
+    }
+
+    @discardableResult
+    private func makeLabel(_ key: String, size fontSize: CGFloat, javaX: CGFloat, javaY: CGFloat) -> SKLabelNode {
+        let node = SKLabelNode(fontNamed: "Arial")
+        node.fontSize = fontSize
+        node.fontColor = .white
+        node.horizontalAlignmentMode = .left
+        node.verticalAlignmentMode = .center
+        // Java drawString 是基线对齐；换算成中心对齐再翻转 y 轴
+        node.position = CGPoint(x: javaX, y: sceneHeight - javaY + fontSize * 0.35)
+        node.zPosition = 10
+        addChild(node)
+        labels[key] = node
+        return node
+    }
+
+    // MARK: - 对话面板
+
+    private func buildDialogueBox() {
+        let boxSize = CGSize(width: 860, height: 320)
+
+        dialogueBox.position = CGPoint(x: mapOffsetX + tileSize * 5.5, y: 250)
+        dialogueBox.zPosition = 30
+        dialogueBox.isHidden = true
+        addChild(dialogueBox)
+
+        let panel = SKShapeNode(rectOf: boxSize, cornerRadius: 12)
+        panel.fillColor = SKColor(white: 0.045, alpha: 1.0)
+        panel.strokeColor = SKColor(red: 0.80, green: 0.45, blue: 0.10, alpha: 1)
+        panel.lineWidth = 4
+        dialogueBox.addChild(panel)
+
+        dialoguePortrait.size = CGSize(width: 92, height: 92)
+        dialoguePortrait.texture = TextureStore.named("t24")
+        dialoguePortrait.position = CGPoint(x: -boxSize.width / 2 + 64, y: boxSize.height / 2 - 62)
+        dialogueBox.addChild(dialoguePortrait)
+
+        dialogueName.fontName = "PingFangSC-Semibold"
+        dialogueName.fontSize = 24
+        dialogueName.fontColor = SKColor(red: 1, green: 0.82, blue: 0.35, alpha: 1)
+        dialogueName.horizontalAlignmentMode = .left
+        dialogueName.verticalAlignmentMode = .center
+        dialogueName.position = CGPoint(x: -boxSize.width / 2 + 124, y: boxSize.height / 2 - 34)
+        dialogueBox.addChild(dialogueName)
+
+        dialogueText.fontName = "PingFangSC-Regular"
+        dialogueText.fontSize = 25
+        dialogueText.fontColor = .white
+        dialogueText.numberOfLines = 0
+        dialogueText.horizontalAlignmentMode = .left
+        dialogueText.verticalAlignmentMode = .top
+        dialogueText.position = CGPoint(x: -boxSize.width / 2 + 124, y: boxSize.height / 2 - 76)
+        dialogueBox.addChild(dialogueText)
+
+        let hint = SKLabelNode(fontNamed: "PingFangSC-Regular")
+        hint.text = "轻点继续 ▸"
+        hint.fontSize = 20
+        hint.fontColor = SKColor(white: 0.75, alpha: 1)
+        hint.horizontalAlignmentMode = .right
+        hint.verticalAlignmentMode = .bottom
+        hint.position = CGPoint(x: boxSize.width / 2 - 28, y: -boxSize.height / 2 + 18)
+        hint.run(.repeatForever(.sequence([
+            .fadeAlpha(to: 0.35, duration: 0.7),
+            .fadeAlpha(to: 1.0, duration: 0.7),
+        ])))
+        dialogueBox.addChild(hint)
+    }
+
+    private func refreshDialogue() {
+        guard state.isDialogueActive, let line = state.currentDialogueLine else {
+            dialogueBox.isHidden = true
+            dialogueText.text = ""
+            return
+        }
+        dialogueBox.isHidden = false
+        dialogueName.text = state.dialogueSpeakerName
+        dialoguePortrait.texture = TextureStore.named("t\(state.dialogueSpeakerTile)")
+        dialogueText.text = wrapped(line, font: PlatformFont.systemFont(ofSize: 25), maxWidth: 700)
+    }
+
+    /// SKLabelNode 不支持自动换行，按像素宽度自己断行（中文按字断）
+    private func wrapped(_ text: String, font: PlatformFont, maxWidth: CGFloat) -> String {
+        let attributes: [NSAttributedString.Key: Any] = [.font: font]
+        var lines: [String] = []
+        for paragraph in text.components(separatedBy: "\n") {
+            var line = ""
+            for character in paragraph {
+                let candidate = line + String(character)
+                let width = (candidate as NSString).size(withAttributes: attributes).width
+                if width > maxWidth, !line.isEmpty {
+                    lines.append(line)
+                    line = String(character)
+                } else {
+                    line = candidate
+                }
+            }
+            lines.append(line)
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    // MARK: - 坐标换算
+
+    /// 原版：格子 (col,row) 画在 (72*col+432, 72*row+72)，尺寸 72×72（左上角原点）
+    private func centerOf(col: Int, row: Int) -> CGPoint {
+        let x = mapOffsetX + tileSize * (CGFloat(col) + 0.5)
+        let topY = mapOffsetY + tileSize * (CGFloat(row) + 0.5)
+        return CGPoint(x: x, y: sceneHeight - topY)
+    }
+
+    /// 点击位置落在与玩家正交相邻的格子上时，返回走向那一格的方向
+    private func adjacentDirection(at point: CGPoint) -> Direction? {
+        let col = Int(((point.x - mapOffsetX) / tileSize).rounded(.down))
+        let row = Int(((sceneHeight - point.y - mapOffsetY) / tileSize).rounded(.down))
+        guard (0..<MapData.columns).contains(col), (0..<MapData.rows).contains(row) else { return nil }
+
+        let dc = col - state.player.col
+        let dr = row - state.player.row
+        switch (dc, dr) {
+        case (0, -1): return .up
+        case (0, 1):  return .down
+        case (-1, 0): return .left
+        case (1, 0):  return .right
+        default:      return nil
+        }
+    }
+
+    // MARK: - 刷新
+
+    func refreshAll() {
+        refreshTiles()
+        refreshPlayer()
+        refreshHUD()
+        refreshDialogue()
+        refreshModal()
+        refreshBattle()
+        refreshToolButtons()
+        if let toast = state.consumeToast() { showToast(toast) }
+    }
+
+    private func refreshTiles() {
+        for row in 0..<MapData.rows {
+            for col in 0..<MapData.columns {
+                let id = state.tile(col: col, row: row)
+                tileNodes[row][col].texture = TextureStore.tile(id, frame: frameIndex)
+            }
+        }
+    }
+
+    private func refreshPlayer() {
+        playerNode.texture = TextureStore.named(state.player.toward.textureName)
+        playerNode.position = centerOf(col: state.player.col, row: state.player.row)
+    }
+
+    private func refreshHUD() {
+        let p = state.player
+        labels["level"]?.text = "\(p.level)"
+        labels["hp"]?.text = "\(p.hp)"
+        labels["atk"]?.text = "\(p.atk)"
+        labels["def"]?.text = "\(p.def)"
+        labels["money"]?.text = "\(p.money)"
+        labels["exp"]?.text = "\(p.exp)"
+        labels["yKey"]?.text = "\(p.yKey)"
+        labels["bKey"]?.text = "\(p.bKey)"
+        labels["rKey"]?.text = "\(p.rKey)"
+        labels["floor"]?.text = "\(state.floor)"
+
+        let total = Int(state.elapsed)
+        timeLabel.text = "游戏时间：\(total / 60) 分 \(total % 60) 秒"
+    }
+
+    private func showToast(_ text: String) {
+        toastGeneration += 1
+        let generation = toastGeneration
+        toastLabel.removeAllActions()
+        toastLabel.text = text
+        toastLabel.alpha = 1
+        toastLabel.run(.sequence([
+            .wait(forDuration: 2.2),
+            .fadeOut(withDuration: 0.4),
+        ])) { [weak self] in
+            // 期间又弹了新消息就别管
+            guard let self, self.toastGeneration == generation else { return }
+            self.toastLabel.text = ""
+        }
+    }
+
+    // MARK: - 每帧
+
+    override func update(_ currentTime: TimeInterval) {
+        if lastUpdate == 0 { lastUpdate = currentTime }
+        let dt = currentTime - lastUpdate
+        lastUpdate = currentTime
+
+        state.tick(dt)
+
+        // 原版：每 0.5s 在 map0 / map1 两套贴图之间整体切换，做出火海、水面的流动感
+        frameAccumulator += dt
+        if frameAccumulator >= 0.5 {
+            frameAccumulator -= 0.5
+            frameIndex = frameIndex == 1 ? 2 : 1
+            refreshTiles()
+        }
+        refreshHUD()
+    }
+
+    // MARK: - 输入
+
+#if canImport(UIKit)
+    private func buildGestures(on view: SKView) {
+        let directions: [(UISwipeGestureRecognizer.Direction, Direction)] = [
+            (.left, .left), (.right, .right), (.up, .up), (.down, .down),
+        ]
+        for (swipe, _) in directions {
+            let recognizer = UISwipeGestureRecognizer(target: self, action: #selector(handleSwipe(_:)))
+            recognizer.direction = swipe
+            view.addGestureRecognizer(recognizer)
+        }
+        isUserInteractionEnabled = true
+    }
+
+    @objc private func handleSwipe(_ recognizer: UISwipeGestureRecognizer) {
+        let direction: Direction
+        switch recognizer.direction {
+        case .left: direction = .left
+        case .right: direction = .right
+        case .up: direction = .up
+        default: direction = .down
+        }
+        move(direction)
+    }
+#endif
+
+    /// 点击推进对话（也供调试脚本调用）
+    func advanceDialogue() {
+        guard state.isDialogueActive else { return }
+        Sfx.shared.play("sfx_page")
+        state.advanceDialogue()
+        refreshAll()
+        if !state.isDialogueActive { state.persist() }
+    }
+
+    /// 供 SwiftUI / 调试按钮调用
+    func move(_ direction: Direction) {
+        guard !state.isInteracting else { return }
+        let before = state.player
+        state.step(direction)
+        // 只有真的挪了位置才响脚步，撞墙不响
+        if state.player.col != before.col || state.player.row != before.row {
+            Sfx.shared.play("sfx_step")
+        }
+        refreshAll()
+        state.persist()
+    }
+
+    // MARK: - 模态面板
+
+    private func buildModalLayer() {
+        modalLayer.zPosition = 40
+        addChild(modalLayer)
+    }
+
+    /// 面板每次刷新都重建：买卖之后数值要立刻反映在面板上
+    private func refreshModal() {
+        modalLayer.removeAllChildren()
+        shopPanel = nil
+        jumpPanel = nil
+        endingPanel = nil
+
+        let center = CGPoint(x: mapOffsetX + tileSize * 5.5, y: 468)
+
+        switch state.modal {
+        case .none:
+            return
+
+        case .shop(let shop):
+            var rows = shop.items.map { $0.title }
+            rows.append("离开商店")
+            var enabled = shop.items.map { $0.affordable(state.player) }
+            enabled.append(true)
+            let panel = ListPanel(title: shop.title, rows: rows, enabled: enabled,
+                                  size: CGSize(width: 780, height: 520),
+                                  iconTexture: TextureStore.named("t\(shop.iconTile)"),
+                                  footnote: "金币 \(state.player.money)   经验 \(state.player.exp)   轻点选项购买")
+            panel.position = center
+            modalLayer.addChild(panel)
+            panel.activate()
+            shopPanel = panel
+
+        case .jump:
+            let top = min(20, state.maxFloor)
+            let rows = (0...top).map { "第 \($0) 层" }
+            let panel = ListPanel(title: "风之罗盘 · 楼层跳跃", rows: rows,
+                                  columns: 3, size: CGSize(width: 780, height: 560),
+                                  iconTexture: TextureStore.named("t35"),
+                                  footnote: "只去过 \(state.maxFloor) 层，轻点前往")
+            panel.position = center
+            modalLayer.addChild(panel)
+            panel.activate()
+            jumpPanel = panel
+
+        case .forecast:
+            let panel = ForecastPanel(monsters: state.monstersOnCurrentFloor(),
+                                      player: state.player,
+                                      size: CGSize(width: 780, height: 560))
+            panel.position = center
+            modalLayer.addChild(panel)
+
+        case .warning(let warning):
+            let panel = BattlePanel(style: .cannotBeat(warning),
+                                    size: CGSize(width: 880, height: 383))
+            panel.position = CGPoint(x: mapOffsetX + tileSize * 5.5, y: 468)
+            modalLayer.addChild(panel)
+
+        case .ending:
+            guard let record = state.ending else { return }
+            let panel = EndingPanel(record: record)
+            panel.position = center
+            modalLayer.addChild(panel)
+            panel.activate()
+            endingPanel = panel
+        }
+    }
+
+    /// 战斗页：放完自己消失
+    private func refreshBattle() {
+        guard let record = state.battle else {
+            battleNode?.removeFromParent()
+            battleNode = nil
+            return
+        }
+        guard battleNode == nil else { return }
+
+        let panel = BattlePanel(style: .result(record), size: CGSize(width: 880, height: 383))
+        panel.position = CGPoint(x: mapOffsetX + tileSize * 5.5, y: 468)
+        panel.zPosition = 45
+        addChild(panel)
+        battleNode = panel
+
+        // 逐回合演完才收页（面板自己算时长，不写死）
+        panel.onFinished = { [weak self, weak panel] in
+            guard let self else { return }
+            let finish = { [weak self] in
+                guard let self else { return }
+                self.battleNode = nil
+                self.state.clearBattle()
+                self.refreshAll()
+            }
+            guard let panel else { finish(); return }
+            panel.run(.sequence([.fadeOut(withDuration: 0.22), .removeFromParent()])) {
+                finish()
+            }
+        }
+    }
+
+    // MARK: - 底部工具按钮（圣光徽 / 风之罗盘）
+
+    private func buildToolButtons() {
+        toolLayer.zPosition = 25
+        addChild(toolLayer)
+
+        func makeButton(_ name: String, _ title: String, x: CGFloat) -> SKNode {
+            let node = SKNode()
+            node.name = name
+            node.position = CGPoint(x: x, y: 38)
+            node.zPosition = 25
+
+            let background = SKShapeNode(rectOf: CGSize(width: 128, height: 50), cornerRadius: 10)
+            background.fillColor = SKColor(white: 0.08, alpha: 0.9)
+            background.strokeColor = SKColor(red: 0.80, green: 0.45, blue: 0.10, alpha: 1)
+            background.lineWidth = 2
+            node.addChild(background)
+
+            let label = SKLabelNode(fontNamed: "PingFangSC-Medium")
+            label.text = title
+            label.fontSize = 21
+            label.fontColor = .white
+            label.horizontalAlignmentMode = .center
+            label.verticalAlignmentMode = .center
+            node.addChild(label)
+
+            node.isHidden = true
+            toolLayer.addChild(node)
+            return node
+        }
+
+        toolForecast = makeButton("btn_forecast", "怪物手册", x: 952)
+        toolJump = makeButton("btn_jump", "楼层跳跃", x: 1096)
+    }
+
+    private func refreshToolButtons() {
+        toolForecast?.isHidden = !state.items.hasForecast
+        toolJump?.isHidden = !state.items.hasJump
+    }
+
+    // MARK: - 触摸
+
+#if canImport(UIKit)
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard let point = touches.first?.location(in: self) else { return }
+        handleTap(at: point)
+    }
+#else
+    override func keyDown(with event: NSEvent) {
+        _ = handleHardwareKey(event)
+    }
+
+    /// Mac 上把原版的键盘手感还原回来：方向键 / WASD 走位，空格推进对话或关面板。
+    /// 返回 true 表示这个按键被游戏吃掉了，窗口级监听器据此拦截事件。
+    func handleHardwareKey(_ event: NSEvent) -> Bool {
+        guard !event.modifierFlags.contains(.command) else { return false }
+
+        // 结局页：回车 = 再玩一次，空格 / Esc = 留在这里
+        if case .ending = state.modal {
+            switch event.keyCode {
+            case 36, 76:
+                state.restart()
+                refreshAll()
+                return true
+            case 49, 53:
+                state.closeModal()
+                refreshAll()
+                return true
+            default:
+                return false
+            }
+        }
+
+        switch event.keyCode {
+        case 126: move(.up);        return true
+        case 125: move(.down);      return true
+        case 123: move(.left);      return true
+        case 124: move(.right);     return true
+        case 49:
+            if state.isDialogueActive {
+                advanceDialogue()
+            } else if !state.isModalNone {
+                state.closeModal()
+                refreshAll()
+            }
+            return true
+        default:
+            switch event.charactersIgnoringModifiers?.lowercased() {
+            case "w": move(.up);    return true
+            case "s": move(.down);  return true
+            case "a": move(.left);  return true
+            case "d": move(.right); return true
+            default: return false
+            }
+        }
+    }
+#endif
+
+    /// 点选逻辑两端共用（手机上是指尖，Mac 上是鼠标左键）
+    private func handleTap(at point: CGPoint) {
+        // 战斗页期间不接受任何输入，等它自己放完
+        if state.battle != nil { return }
+
+        switch state.modal {
+        case .shop(let shop):
+            if let index = shopPanel?.index(at: point), index < shop.items.count {
+                state.buy(index, in: shop)
+            } else {
+                state.closeModal()
+            }
+            refreshAll()
+            state.persist()
+            return
+
+        case .jump:
+            if let index = jumpPanel?.index(at: point), index <= min(20, state.maxFloor) {
+                state.jump(to: index)
+            } else {
+                state.closeModal()
+            }
+            refreshAll()
+            state.persist()
+            return
+
+        case .forecast:
+            state.closeModal()
+            refreshAll()
+            return
+
+        case .warning:
+            state.closeModal()
+            refreshAll()
+            return
+
+        case .ending:
+            // 先读按钮，点面板以外的地方不关（结局页不该被误点掉）
+            if let index = endingPanel?.buttonIndex(at: point) {
+                if index == 0 {
+                    state.restart()
+                } else {
+                    state.closeModal()
+                }
+                refreshAll()
+            }
+            return
+
+        case .none:
+            break
+        }
+
+        if state.isDialogueActive {
+            advanceDialogue()
+            return
+        }
+
+        // 点相邻格就走一步（Mac 上鼠标没有滑动手势，靠这个走位最顺手）
+        if let dir = adjacentDirection(at: point) {
+            move(dir)
+            return
+        }
+
+        let name = nodes(at: point).compactMap(\.name).first { $0.hasPrefix("btn_") }
+        if name == "btn_forecast" {
+            state.openForecast()
+            refreshAll()
+        } else if name == "btn_jump" {
+            state.openJump()
+            refreshAll()
+        }
+    }
+}

@@ -1,0 +1,276 @@
+//
+//  LogicChecksTests.swift
+//  72 项逻辑断言，从命令行脚本搬进 XCTest —— 现在是唯一一份用例。
+//  跑法：xcodebuild test -project MagicTower112.xcodeproj -scheme MagicTower112Mac -destination 'platform=macOS'
+//
+
+import XCTest
+@testable import MagicTower112
+
+final class LogicChecksTests: XCTestCase {
+
+    /// 每条用例写成 check(条件, 说明)，跑完一次性汇总，失败项全部列出来
+    func testAllLogicChecks() {
+        var failures: [String] = []
+        var passed = 0
+        func check(_ ok: Bool, _ label: String) {
+            if ok { passed += 1; print("✅ \(label)") }
+            else { failures.append(label); print("❌ \(label)") }
+        }
+
+// MARK: - 1. 序章链路
+
+let s = GameState()
+s.step(.up)
+check(s.isDialogueActive && s.dialogueLines.count == 18, "仙子对话 18 句")
+while s.isDialogueActive { s.advanceDialogue() }
+check(s.tile(col: 5, row: 8) == 0 && s.tile(col: 4, row: 8) == 24, "仙子让路并挪位")
+check(s.player.yKey == 1 && s.player.bKey == 1 && s.player.rKey == 1, "三色钥匙各 1")
+for _ in 0..<9 { s.step(.up) }
+check(s.floor == 1, "走到第 1 层")
+
+// MARK: - 2. 怪物手册数据
+
+let mon = s.monstersOnCurrentFloor()
+check(!mon.isEmpty, "第 1 层能列出手册怪物（\(mon.count) 种）")
+print("   " + mon.map { "\($0.name)(hp\($0.hp))" }.joined(separator: " "))
+
+// MARK: - 3. 商店
+
+let shopState = GameState()
+shopState.debugSetup(floor: 3, col: 5, row: 1, money: 260)
+shopState.handleTile(22, col: 5, row: 0)
+if case .shop(let opened) = shopState.modal {
+    check(opened.title == "商店", "第 3 层踩商店弹出面板")
+} else {
+    check(false, "第 3 层踩商店弹出面板")
+}
+let beforeHp = shopState.player.hp
+shopState.buy(0, in: Shops.floor3)
+check(shopState.player.hp == beforeHp + 800, "买生命 +800")
+check(shopState.player.money == 235, "扣 25 金币（剩 \(shopState.player.money)）")
+shopState.buy(1, in: Shops.floor3)
+check(shopState.player.atk == 14, "买攻击 +4")
+shopState.buy(2, in: Shops.floor3)
+check(shopState.player.def == 14, "买防御 +4")
+
+// 钱不够要拒绝
+let poor = GameState()
+poor.debugSetup(floor: 3, col: 5, row: 1, money: 10)
+let poorMoney = poor.player.money
+poor.buy(0, in: Shops.floor3)
+check(poor.player.money == poorMoney && poor.player.hp == 1000, "钱不够时买不动")
+
+// 第 12 层卖钥匙
+let seller = GameState()
+seller.debugSetup(floor: 12, col: 0, row: 1)
+seller.buy(1, in: Shops.merchant12)
+check(seller.player.money == 0, "没蓝钥匙卖不出去")
+
+let st = GameState()
+st.handleTile(6, col: 5, row: 8)          // 捡一把黄钥匙
+st.debugSetup(floor: 12, col: 0, row: 1)
+let keys = st.player.yKey
+st.buy(0, in: Shops.merchant12)
+check(st.player.yKey == keys - 1 && st.player.money == 7, "卖黄钥匙得 7 金币")
+
+// MARK: - 4. 15 层老人 / 商人交易
+
+let elder = GameState()
+elder.debugSetup(floor: 15, col: 4, row: 4, exp: 600)
+elder.handleTile(26, col: 4, row: 3)
+check(elder.isDialogueActive, "15 层老人开口")
+while elder.isDialogueActive { elder.advanceDialogue() }
+check(elder.player.atk == 130 && elder.player.exp == 100, "500 经验换圣光剑，攻击 10→130")
+
+let rich = GameState()
+rich.debugSetup(floor: 15, col: 6, row: 4, money: 600)
+rich.handleTile(27, col: 6, row: 3)
+while rich.isDialogueActive { rich.advanceDialogue() }
+check(rich.player.def == 130 && rich.player.money == 100, "500 金币换圣光盾，防御 10→130")
+
+// MARK: - 5. 小偷打通道路
+
+let thief = GameState()
+check(thief.map[2][6][1] == 5, "第 2 层 (1,6) 原本是石块")
+thief.debugSetup(floor: 4, col: 5, row: 1)
+thief.handleTile(25, col: 5, row: 0)
+while thief.isDialogueActive { thief.advanceDialogue() }
+check(thief.map[2][6][1] == 0, "小偷把第 2 层的石块清掉了")
+
+// MARK: - 6. 楼层跳跃
+
+let jumper = GameState()
+jumper.debugSetup(floor: 9, col: 5, row: 9, giveItems: true)
+jumper.openJump()
+check(jumper.isModalNone == false, "风之罗盘打开面板")
+jumper.jump(to: 3)
+check(jumper.floor == 3 && jumper.isModalNone, "跳到第 3 层并把面板关掉")
+
+// MARK: - 7. 存档
+
+let saver = GameState()
+saver.debugSetup(floor: 7, col: 3, row: 4, money: 321)
+saver.setFlag("fairyIntro")
+saver.persist(force: true)
+if let restored = GameState.restore() {
+    check(restored.floor == 7, "存档恢复楼层")
+    check(restored.player.money == 321, "存档恢复金币")
+    check(restored.player.col == 3 && restored.player.row == 4, "存档恢复坐标")
+    check(restored.flag("fairyIntro"), "存档恢复剧情开关")
+} else {
+    check(false, "存档能读回来")
+}
+GameState.wipeSave()
+
+// MARK: - 8. 对话表完整性
+
+check(DialogueTable.all.count == 17, "对话表 17 段（实际 \(DialogueTable.all.count)）")
+let totalLines = DialogueTable.all.values.reduce(0) { $0 + $1.count }
+check(totalLines == 90, "共 90 句（实际 \(totalLines)）")
+check(DialogueTable.lines(24).count == 18, "序章 18 句")
+
+// MARK: - 9. 打不过的战前拦截
+
+let blocker = GameState()
+blocker.debugSetup(floor: 1, col: 5, row: 9)
+blocker.debugSetAttack(1)   // 史莱姆防御 1，一点都打不穿
+let slimeTileBefore = blocker.tile(col: 6, row: 9)
+let hpBefore = blocker.player.hp
+let moneyBefore = blocker.player.money
+blocker.handleTile(40, col: 6, row: 9)
+if case .warning(let warning) = blocker.modal {
+    check(warning.loss == nil, "打不动时 loss 为 nil")
+    check(warning.reason.contains("打不穿"), "打不动时给的是\"打不穿\"的解释")
+} else {
+    check(false, "打不动时弹拦截页（实际 modal 不是 warning）")
+}
+check(blocker.player.hp == hpBefore, "被拦下时不扣生命")
+check(blocker.player.money == moneyBefore, "被拦下时不给金币")
+check(blocker.tile(col: 6, row: 9) == slimeTileBefore, "被拦下时怪物还在原地")
+check(blocker.player.col == 5 && blocker.player.row == 9, "被拦下时玩家不进门")
+blocker.closeModal()
+check(blocker.isModalNone, "拦截页能关掉")
+
+// 打得过但要掉太多血（会死）也要拦
+let softHero = GameState()
+softHero.debugSetup(floor: 1, col: 5, row: 9)
+softHero.debugSetHp(5)
+let weakHp = softHero.player.hp
+softHero.handleTile(40, col: 6, row: 9)
+if case .warning(let warning) = softHero.modal {
+    check(warning.loss != nil && warning.loss! >= weakHp, "血量不够时也拦下来")
+    check(warning.reason.contains("倒下"), "血量不够时提示会倒下")
+} else {
+    check(false, "血量不够时弹拦截页")
+}
+check(softHero.player.hp == weakHp, "血量不够时不扣生命")
+
+// 打得过：正常结算，并且记录战前数值给战斗页用
+let winner = GameState()
+winner.debugSetup(floor: 1, col: 5, row: 9, money: 0)
+let stillHp = winner.player.hp
+winner.handleTile(40, col: 6, row: 9)
+check(winner.player.hp < stillHp, "打得过时正常扣血")
+check(winner.tile(col: 6, row: 9) == 0, "打得过时怪物被清掉")
+check(winner.player.col == 6 && winner.player.row == 9, "打得过时玩家走进去")
+if let record = winner.battle {
+    check(record.player.hp == stillHp, "战斗记录里存的是战前生命")
+    check(record.loss == stillHp - winner.player.hp, "战斗记录损失与实际扣血一致")
+} else {
+    check(false, "打得过时开战斗页")
+}
+
+// MARK: - 10. 塔顶结局
+
+// 没有灵杖：结界拦下，不开战、不扣血、魔龙还在
+let seal = GameState()
+seal.debugSetup(floor: 26, col: 5, row: 4)
+seal.debugSetAttack(2000)
+seal.debugSetDef(900)
+let sealHp = seal.player.hp
+seal.challengeDragon(col: 5, row: 3)
+check(seal.battle == nil, "没灵杖时不开战")
+check(seal.player.hp == sealHp, "没灵杖时不扣血")
+check(seal.tile(col: 5, row: 3) == 198, "没灵杖时魔龙还在")
+check(seal.player.row == 4, "没灵杖时玩家进不去")
+check(seal.consumeToast()?.contains("灵杖") == true, "没灵杖时给一句结界提示")
+
+// 只有一把也不够
+let half = GameState()
+half.debugSetup(floor: 26, col: 5, row: 4)
+half.setFlag("hasFireStaff")
+half.challengeDragon(col: 5, row: 3)
+check(half.battle == nil, "只有炎之灵杖也不开战")
+
+// 两把都在但打不动 / 打完会死，仍然走「打不过」拦截
+let tooWeak = GameState()
+tooWeak.debugSetup(floor: 26, col: 5, row: 4)
+tooWeak.setFlag("hasFireStaff")
+tooWeak.setFlag("hasHeartStaff")
+tooWeak.debugSetAttack(100)            // 打不穿 700 防御
+tooWeak.challengeDragon(col: 5, row: 3)
+if case .warning(let w) = tooWeak.modal {
+    check(w.loss == nil, "打不穿魔龙防御时弹拦截")
+    check(w.monster.name == "魔龙", "拦截页上写的是魔龙")
+} else {
+    check(false, "打不穿魔龙防御时弹拦截页")
+}
+check(tooWeak.tile(col: 5, row: 3) == 198, "被拦下时魔龙还在")
+
+// 打得过：清掉 3×3、扣血、进战斗页，战斗页放完进结局对话
+let hero = GameState()
+hero.debugSetup(floor: 26, col: 5, row: 4)
+hero.setFlag("hasFireStaff")
+hero.setFlag("hasHeartStaff")
+hero.debugSetAttack(1500)
+hero.debugSetDef(900)
+hero.debugSetHp(8000)
+let heroHp = hero.player.hp
+hero.challengeDragon(col: 5, row: 3)
+check(hero.battle != nil, "两把灵杖 + 打得过时开战")
+check(hero.player.hp < heroHp, "最终战正常扣血")
+check(hero.player.money == 400, "最终战给 400 金币")
+check(hero.tile(col: 5, row: 3) == 0, "打赢后中间格清空")
+var bodyCleared = true
+for row in 1...3 { for col in 4...6 where hero.tile(col: col, row: row) != 0 { bodyCleared = false } }
+check(bodyCleared, "打赢后 3×3 魔龙图整块清空")
+check(hero.player.col == 5 && hero.player.row == 3, "打赢后玩家站在魔龙的位置")
+
+hero.clearBattle()
+check(hero.isDialogueActive, "战斗页放完进结局对话")
+check(hero.dialogueSpeakerName.contains("魔"), "结局对话先由魔龙来讲")
+check(hero.dialogueLines.count == EndingTable.dragonDeath.count, "先播魔王临终那一段")
+
+var guardCount = 0
+while hero.isDialogueActive && guardCount < 40 {
+    hero.advanceDialogue()
+    guardCount += 1
+}
+check(!hero.isDialogueActive, "结局对话能走完（两段共 \(EndingTable.dragonDeath.count + EndingTable.princessThankYou.count) 句）")
+check(hero.ending != nil, "对话走完给结算数据")
+check(hero.isCleared, "通关后 isCleared 为真")
+if case .ending = hero.modal { check(true, "通关后弹出结算页") } else { check(false, "通关后弹出结算页") }
+check(hero.ending?.player.hp == hero.player.hp, "结算页生命与当前一致")
+
+// 再玩一次：就地重置
+hero.restart()
+check(hero.player.level == 1 && hero.player.hp == 1000 && hero.player.atk == 10, "重开后回到初始数值")
+check(hero.floor == 0 && hero.maxFloor == 0, "重开后回到第 0 层")
+check(!hero.isCleared, "重开后不再是通关状态")
+check(hero.ending == nil, "重开后结算数据清空")
+check(hero.isModalNone, "重开后没有面板")
+
+// 公主在通关前后说不一样的话
+let after = GameState()
+after.setFlag("dragonSlain")
+after.debugSetup(floor: 18, col: 5, row: 4)
+after.handleTile(28, col: 5, row: 4)
+check(after.dialogueSpeakerName.contains("公"), "公主对话的说话人是公主")
+check(after.dialogueLines == EndingTable.princessAfterClear, "通关后公主换成另一段台词")
+
+        XCTAssertTrue(failures.isEmpty,
+                      "\(failures.count)/\(passed + failures.count) 项失败：\n"
+                      + failures.map { "❌ " + $0 }.joined(separator: "\n"))
+    }
+}
